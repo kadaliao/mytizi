@@ -138,8 +138,22 @@ final class ConfigBuilderTests: XCTestCase {
                           "海外固定域名要先于 GeoSite，防止数据库把它们误判成国内")
         XCTAssertLessThan(index("GEOSITE,cn,DIRECT"), index("AND,((NETWORK,UDP),(DST-PORT,443)),REJECT"))
         XCTAssertLessThan(index("AND,((NETWORK,UDP),(DST-PORT,443)),REJECT"), index("GEOSITE,geolocation-!cn"))
+        XCTAssertLessThan(index("AND,((NETWORK,UDP),(DST-PORT,8443)),REJECT"), index("GEOSITE,geolocation-!cn"))
         XCTAssertLessThan(index("GEOSITE,geolocation-!cn"), index("GEOIP,CN,DIRECT"))
         XCTAssertEqual(rules.last, "MATCH,PROXY", "兜底必须是代理，且是最后一条")
+    }
+
+    func testClaudeUDPIsRejectedRightAfterItsProxyRule() {
+        let rules = ConfigBuilder.rules(options())
+        XCTAssertFalse(RuleCatalog.claudeDomains.isEmpty)
+        XCTAssertFalse(RuleCatalog.claudeDomains.contains("openai.com"))
+        for domain in RuleCatalog.claudeDomains {
+            guard let proxy = rules.firstIndex(of: "DOMAIN-SUFFIX,\(domain),PROXY"),
+                  let reject = rules.firstIndex(of: "AND,((NETWORK,UDP),(DOMAIN-SUFFIX,\(domain))),REJECT")
+            else { XCTFail("缺少 \(domain) 的规则"); continue }
+            XCTAssertLessThan(proxy, reject, "节点支持 UDP 时应先走代理")
+            XCTAssertLessThan(reject, rules.firstIndex(of: "GEOSITE,cn,DIRECT")!, "UDP 拒绝要排在任何可能直连的兜底之前")
+        }
     }
 
     func testEveryRuleTargetsAKnownPolicy() {

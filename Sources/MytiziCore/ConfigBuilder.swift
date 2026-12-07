@@ -45,8 +45,9 @@ public struct ConfigOptions {
 ///   2. 订阅主机 DIRECT         —— 节点全挂时仍能刷新订阅
 ///   3. 内网/局域网 DIRECT      —— 含 Apple 推送（TCP 5223）
 ///   4. 国内平台与 CDN DIRECT   —— 纯域名，不受 DNS 漂移影响
-///   5. 海外固定域名 PROXY      —— 先于 GeoSite，防止数据库过期/DNS 污染
-///   6. GeoSite 国内 DIRECT、UDP 443 REJECT（让 QUIC 回退 TCP）、GeoSite 海外 PROXY
+///   5. 海外固定域名 PROXY      —— 先于 GeoSite，防止数据库过期/DNS 污染；
+///      紧跟 Claude 域名的 UDP REJECT，节点不转发 UDP 时不会掉到 DIRECT
+///   6. GeoSite 国内 DIRECT、UDP 443/8443 REJECT（让 QUIC 回退 TCP）、GeoSite 海外 PROXY
 ///   7. GEOIP,CN DIRECT         —— 兜底：域名没命中任何列表时按 IP 归属判断
 ///   8. MATCH PROXY
 public enum ConfigBuilder {
@@ -169,11 +170,14 @@ public enum ConfigBuilder {
         rules.append("GEOSITE,private,DIRECT")
         rules += RuleCatalog.directDomains.map { "DOMAIN-SUFFIX,\($0),DIRECT" }
         rules += RuleCatalog.proxyDomains.map { "DOMAIN-SUFFIX,\($0),\(proxyGroup)" }
+        // 出口支持 UDP 时上面的规则先匹配，不受影响；不支持时在这里拦下，而不是落到 DIRECT。
+        rules += RuleCatalog.claudeDomains.map { "AND,((NETWORK,UDP),(DOMAIN-SUFFIX,\($0))),REJECT" }
         rules += [
             "GEOSITE,apple@cn,DIRECT",
             "GEOSITE,microsoft@cn,DIRECT",
             "GEOSITE,cn,DIRECT",
             "AND,((NETWORK,UDP),(DST-PORT,443)),REJECT",
+            "AND,((NETWORK,UDP),(DST-PORT,8443)),REJECT",
             "GEOSITE,geolocation-!cn,\(proxyGroup)",
             "GEOIP,CN,DIRECT",
             "MATCH,\(proxyGroup)",

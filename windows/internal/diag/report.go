@@ -121,7 +121,7 @@ func aiBriefing(full bool) string {
 		fmt.Sprintf("1. 安装程序注册了一个以 LocalSystem 运行的 Windows 服务 `%s`，App 通过命名管道 `%s` 让它启停 mihomo。配置由服务根据订阅原文和少量经过校验的设置生成，App 不能直接下发配置。", appinfo.ServiceName, appinfo.PipeName),
 		fmt.Sprintf("2. mihomo 创建名为 `%s` 的 Wintun 虚拟网卡，地址 `%s`，网卡 DNS 为 `%s`，fake-ip 地址段 `198.18.0.0/16`，协议栈 gvisor。`auto-detect-interface` 选择出口时跳过 Wintun 类网卡（包括 Tailscale）。", appinfo.TunDevice, appinfo.TunGateway, appinfo.TunDNS),
 		"3. 「严格接管」= mihomo 的 `tun.strict-route`：用 WFP 动态规则拦截其他网卡上的 53 端口和全部 IPv6 出站。这些规则、虚拟网卡和路由都随 mihomo 进程一起消失，**不修改任何持久的系统设置**，所以没有需要还原的恢复点；服务用作业对象保证服务退出时核心也退出。",
-		"4. 规则顺序（先匹配先生效）：自定义 → 订阅主机直连 → Windows 联网检测（msftconnecttest / msftncsi）直连 → 内网直连 → 国内平台与 CDN 域名直连 → 海外固定域名走代理 → GeoSite 国内直连 → UDP 443 拒绝（迫使 QUIC 回退到 TCP）→ GeoSite 海外走代理 → `GEOIP,CN` 直连（兜底）→ 其余走代理。",
+		"4. 规则顺序（先匹配先生效）：自定义 → 订阅主机直连 → Windows 联网检测（msftconnecttest / msftncsi）直连 → 内网直连 → 国内平台与 CDN 域名直连 → 海外固定域名走代理（Claude 域名的 UDP 一律拒绝，防止节点不转发 UDP 时直连）→ GeoSite 国内直连 → UDP 443/8443 拒绝（迫使 QUIC 回退到 TCP）→ GeoSite 海外走代理 → `GEOIP,CN` 直连（兜底）→ 其余走代理。",
 		"5. 订阅由 App 抓取后交给 mihomo 作为 file provider 解析；订阅自带的规则不会被使用。GeoIP/GeoSite 数据库随安装包内置，核心不会联网更新。",
 		"6. 核心日志里 `match X using Y` 表示该连接命中的规则和出口：`DIRECT` 是直连，`PROXY[…]` 是走代理，`REJECT` 是拒绝。",
 		"7. Tailscale 可以共存：100.64.0.0/10 不进本 App 的 TUN，*.ts.net 由 mihomo 交给 100.100.100.100 解析；但开启 exit node 会接管默认路由，诊断会单独指出。",

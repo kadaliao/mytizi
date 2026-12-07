@@ -72,8 +72,8 @@ com.mytizi.helper（root LaunchDaemon，KeepAlive）
 2. **订阅主机 DIRECT** —— 节点全挂时仍能刷新订阅
 3. **内网/局域网 DIRECT**（含 Apple 推送 TCP 5223）
 4. **国内平台与 CDN 域名 DIRECT**（`RuleCatalog.directGroups`，纯域名，不依赖 DNS）
-5. **海外固定域名 → PROXY**（`RuleCatalog.proxyGroups`）—— 先于 GeoSite，防止数据库过期或 DNS 污染
-6. `GEOSITE,apple@cn / microsoft@cn / cn` DIRECT → **UDP 443 REJECT**（迫使 QUIC 回退 TCP）→ `GEOSITE,geolocation-!cn` PROXY
+5. **海外固定域名 → PROXY**（`RuleCatalog.proxyGroups`）—— 先于 GeoSite，防止数据库过期或 DNS 污染；紧跟 **Claude 域名的 UDP REJECT**：mihomo 遇到出口不支持 UDP 的规则会跳过继续匹配、最后落到 DIRECT，订阅里不带 `udp: true` 的节点会让 Claude 的 UDP 直连、暴露国内 IP
+6. `GEOSITE,apple@cn / microsoft@cn / cn` DIRECT → **UDP 443/8443 REJECT**（迫使 QUIC 回退 TCP）→ `GEOSITE,geolocation-!cn` PROXY
 7. **`GEOIP,CN` DIRECT** —— 兜底：域名没命中任何列表时按解析出的 IP 归属判断
 8. `MATCH` → PROXY
 

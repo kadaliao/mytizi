@@ -6,8 +6,9 @@
 //  3. Windows 联网检测 DIRECT —— 节点挂了任务栏也不会显示"无 Internet"（Windows 独有）
 //  4. 内网/局域网 DIRECT
 //  5. 国内平台与 CDN DIRECT   —— 纯域名，不受 DNS 漂移影响
-//  6. 海外固定域名 PROXY      —— 先于 GeoSite，防止数据库过期/DNS 污染
-//  7. GeoSite 国内 DIRECT、UDP 443 REJECT（让 QUIC 回退 TCP）、GeoSite 海外 PROXY
+//  6. 海外固定域名 PROXY      —— 先于 GeoSite，防止数据库过期/DNS 污染；
+//     紧跟 Claude 域名的 UDP REJECT，节点不转发 UDP 时不会掉到 DIRECT
+//  7. GeoSite 国内 DIRECT、UDP 443/8443 REJECT（让 QUIC 回退 TCP）、GeoSite 海外 PROXY
 //  8. GEOIP,CN DIRECT         —— 兜底
 //  9. MATCH PROXY
 //
@@ -210,11 +211,16 @@ func Rules(o Options) []string {
 	for _, d := range rules.ProxyDomains() {
 		out = append(out, "DOMAIN-SUFFIX,"+d+","+ProxyGroup)
 	}
+	// 出口支持 UDP 时上面的规则先匹配，不受影响；不支持时在这里拦下，而不是落到 DIRECT。
+	for _, d := range rules.ClaudeDomains() {
+		out = append(out, "AND,((NETWORK,UDP),(DOMAIN-SUFFIX,"+d+")),REJECT")
+	}
 	out = append(out,
 		"GEOSITE,apple@cn,DIRECT",
 		"GEOSITE,microsoft@cn,DIRECT",
 		"GEOSITE,cn,DIRECT",
 		"AND,((NETWORK,UDP),(DST-PORT,443)),REJECT",
+		"AND,((NETWORK,UDP),(DST-PORT,8443)),REJECT",
 		"GEOSITE,geolocation-!cn,"+ProxyGroup,
 		"GEOIP,CN,DIRECT",
 		"MATCH,"+ProxyGroup,

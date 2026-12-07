@@ -95,9 +95,12 @@ var ProxyGroups = []Group{
 		"google.com", "googleapis.com", "gstatic.com", "googleusercontent.com",
 		"ytimg.com", "ggpht.com", "youtube.com", "youtu.be", "googlevideo.com",
 	}},
-	{"Claude / OpenAI", []string{
+	// Claude 按来源 IP 做风控，这组域名的 UDP 还要额外拦截，见 ClaudeDomains。
+	{"Claude", []string{
 		"claude.ai", "claude.com", "anthropic.com", "claudeusercontent.com",
 		"clau.de", "claudemcpclient.com", "claudemcpcontent.com", "claude.app", "anthropic.auth0.com",
+	}},
+	{"OpenAI", []string{
 		"openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com",
 	}},
 	{"开发 / 社交 / 资讯", []string{
@@ -152,6 +155,18 @@ func DirectDomains() []string { return flatten(DirectGroups) }
 
 // ProxyDomains 返回所有固定走代理的域名（按组顺序）。
 func ProxyDomains() []string { return flatten(ProxyGroups) }
+
+// ClaudeDomains 返回 Claude 的域名。mihomo 遇到出口不支持 UDP 的规则会跳过、继续往下匹配，
+// 全部跳过后落到 DIRECT；订阅里不带 udp: true 的节点、HTTP 节点都不转发 UDP，于是发往 Claude
+// 非 443 端口的 UDP 会直连、暴露国内 IP（443 端口有 QUIC 拦截兜底）。所以每个域名后面跟一条 UDP 拒绝。
+func ClaudeDomains() []string {
+	for _, g := range ProxyGroups {
+		if g.Name == "Claude" {
+			return g.Domains
+		}
+	}
+	return nil
+}
 
 func flatten(groups []Group) []string {
 	var out []string

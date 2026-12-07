@@ -99,9 +99,12 @@ public enum RuleCatalog {
             "google.com", "googleapis.com", "gstatic.com", "googleusercontent.com",
             "ytimg.com", "ggpht.com", "youtube.com", "youtu.be", "googlevideo.com",
         ]),
-        Group(name: "Claude / OpenAI", domains: [
+        // Claude 按来源 IP 做风控，这组域名的 UDP 还要额外拦截，见 claudeDomains。
+        Group(name: "Claude", domains: [
             "claude.ai", "claude.com", "anthropic.com", "claudeusercontent.com",
             "clau.de", "claudemcpclient.com", "claudemcpcontent.com", "claude.app", "anthropic.auth0.com",
+        ]),
+        Group(name: "OpenAI", domains: [
             "openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com",
         ]),
         Group(name: "开发 / 社交 / 资讯", domains: [
@@ -115,6 +118,11 @@ public enum RuleCatalog {
     ]
 
     public static var proxyDomains: [String] { proxyGroups.flatMap(\.domains) }
+
+    /// Claude 的域名。mihomo 遇到出口不支持 UDP 的规则会跳过、继续往下匹配，全部跳过后落到 DIRECT；
+    /// 订阅里不带 `udp: true` 的节点、HTTP 节点都不转发 UDP，于是发往 Claude 非 443 端口的 UDP
+    /// 会直连、暴露国内 IP（443 端口有 QUIC 拦截兜底）。所以每个域名后面跟一条 UDP 拒绝。
+    public static var claudeDomains: [String] { proxyGroups.first { $0.name == "Claude" }?.domains ?? [] }
 
     // MARK: 本地 / 内网
 
