@@ -80,6 +80,7 @@ func TestRuleLadderOrder(t *testing.T) {
 		"DOMAIN-SUFFIX,qq.com,DIRECT",
 		"DOMAIN-SUFFIX,youtube.com,PROXY",
 		"DOMAIN-SUFFIX,claude.ai,PROXY",
+		"DOMAIN-SUFFIX,linkedin.com,LINKEDIN",
 		"AND,((NETWORK,UDP),(DOMAIN-SUFFIX,claude.ai)),REJECT",
 		"GEOSITE,cn,DIRECT",
 		"AND,((NETWORK,UDP),(DST-PORT,443)),REJECT",
@@ -101,6 +102,44 @@ func TestRuleLadderOrder(t *testing.T) {
 	}
 	if rules[len(rules)-1] != "MATCH,PROXY" {
 		t.Fatal("MATCH 必须是最后一条")
+	}
+}
+
+// LinkedIn 按来源 IP 把"大陆"访客 302 到 linkedin.cn。它的域名要先于 GeoSite 交给 LINKEDIN 组，
+// 国内站 linkedin.cn 不能被拉进来。
+func TestLinkedInGoesToItsOwnGroupBeforeGeoSite(t *testing.T) {
+	rules := Rules(Options{})
+	geosite := indexOf(rules, "GEOSITE,cn,DIRECT")
+	for _, d := range []string{"linkedin.com", "licdn.com", "lnkd.in"} {
+		i := indexOf(rules, "DOMAIN-SUFFIX,"+d+",LINKEDIN")
+		if i < 0 || i > geosite {
+			t.Errorf("%s 应在 GeoSite 之前交给 LINKEDIN（位置 %d）", d, i)
+		}
+	}
+	for _, r := range rules {
+		if strings.Contains(r, "linkedin.cn") || strings.Contains(r, "licdn.cn") {
+			t.Errorf("国内站不应被代理：%s", r)
+		}
+	}
+}
+
+// 全部节点都被 LinkedIn 跳转时，url-test 退回第一个成员；第一个必须是选可用节点的兜底组，
+// 不能是订阅里的某个节点（可能是"剩余流量"之类的假节点），也不能是空组（mihomo 会塞进 COMPATIBLE＝直连）。
+// 兜底组也不能是 AUTO/PROXY：启动瞬间被测一次会让 AUTO 缓存 10 秒 COMPATIBLE，全部流量直连；
+// 兜底组本身用不缓存结果的 fallback，免得 LinkedIn 在启动后的 10 秒里直连。
+func TestLinkedInGroupTestsWithLinkedInAndFallsBackToItsOwnGroup(t *testing.T) {
+	text := y.Render(Build(Options{ControllerPort: 9097, ControllerSecret: "s"}))
+	for _, want := range []string{
+		"  - name: \"LINKEDIN-FALLBACK\"\n    type: \"fallback\"\n    use:\n      - \"sub\"\n    url: \"https://www.gstatic.com/generate_204\"\n",
+		"  - name: \"LINKEDIN\"\n    type: \"url-test\"\n    proxies:\n      - \"LINKEDIN-FALLBACK\"\n    use:\n      - \"sub\"\n" +
+			"    url: \"https://www.linkedin.com/\"\n    expected-status: \"200\"\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("配置里缺少：\n%s\n实际：\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "\n    filter:") {
+		t.Error("按名字过滤可能得到空组，空组等于直连")
 	}
 }
 

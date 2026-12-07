@@ -7,6 +7,7 @@
 //  4. 内网/局域网 DIRECT
 //  5. 国内平台与 CDN DIRECT   —— 纯域名，不受 DNS 漂移影响
 //  6. 海外固定域名 PROXY      —— 先于 GeoSite，防止数据库过期/DNS 污染；
+//     LinkedIn 域名走 LINKEDIN 组（只选不会被跳到 linkedin.cn 的节点）；
 //     紧跟 Claude 域名的 UDP REJECT，节点不转发 UDP 时不会掉到 DIRECT
 //  7. GeoSite 国内 DIRECT、UDP 443/8443 REJECT（让 QUIC 回退 TCP）、GeoSite 海外 PROXY
 //  8. GEOIP,CN DIRECT         —— 兜底
@@ -33,6 +34,8 @@ const (
 	ProviderPath          = "./providers/sub.yaml"
 	ProxyGroup            = "PROXY"
 	AutoGroup             = "AUTO"
+	LinkedinGroup         = "LINKEDIN"
+	LinkedinFallbackGroup = "LINKEDIN-FALLBACK"
 	DefaultHealthCheckURL = "https://www.gstatic.com/generate_204"
 )
 
@@ -113,6 +116,34 @@ func Build(o Options) y.Map {
 				{Key: "type", Value: y.String("select")},
 				{Key: "proxies", Value: y.Strings([]string{AutoGroup})},
 				{Key: "use", Value: y.Strings([]string{ProviderName})},
+			},
+			// LinkedIn 的兜底：订阅里第一个可用的节点。不能拿 AUTO/PROXY 兜底：
+			// 写进 proxies 的成员会在核心启动的一瞬间被测一次，那时订阅还没加载，
+			// url-test 会把选出的 COMPATIBLE（＝直连）缓存 10 秒，AUTO 被这样"污染"后全部流量都会直连。
+			// fallback 组每次连接都现选、不缓存，所以用它。
+			y.Map{
+				{Key: "name", Value: y.String(LinkedinFallbackGroup)},
+				{Key: "type", Value: y.String("fallback")},
+				{Key: "use", Value: y.Strings([]string{ProviderName})},
+				{Key: "url", Value: y.String(o.HealthCheckURL)},
+				{Key: "interval", Value: y.Int(300)},
+				{Key: "lazy", Value: y.Bool(true)},
+			},
+			// 用 LinkedIn 本身给每个节点测速，被跳到 linkedin.cn（302）的算不可用。
+			// 兜底组写在 proxies 里，排在订阅节点前面：全部节点都不合格（或还没测过）时，
+			// url-test 退回第一个成员，也就是兜底组选的可用节点。
+			// 不能用按名字过滤的空组，也不能只用订阅节点：空组会塞进 COMPATIBLE（＝直连），
+			// 订阅的第一个节点又常常是"剩余流量"之类的假节点。
+			y.Map{
+				{Key: "name", Value: y.String(LinkedinGroup)},
+				{Key: "type", Value: y.String("url-test")},
+				{Key: "proxies", Value: y.Strings([]string{LinkedinFallbackGroup})},
+				{Key: "use", Value: y.Strings([]string{ProviderName})},
+				{Key: "url", Value: y.String(rules.LinkedinTestURL)},
+				{Key: "expected-status", Value: y.String(rules.LinkedinExpectedStatus)},
+				{Key: "interval", Value: y.Int(600)},
+				{Key: "tolerance", Value: y.Int(50)},
+				{Key: "lazy", Value: y.Bool(true)},
 			},
 		}},
 		y.Pair{Key: "rules", Value: y.Strings(Rules(o))},
@@ -210,6 +241,9 @@ func Rules(o Options) []string {
 	}
 	for _, d := range rules.ProxyDomains() {
 		out = append(out, "DOMAIN-SUFFIX,"+d+","+ProxyGroup)
+	}
+	for _, d := range rules.LinkedinDomains {
+		out = append(out, "DOMAIN-SUFFIX,"+d+","+LinkedinGroup)
 	}
 	// 出口支持 UDP 时上面的规则先匹配，不受影响；不支持时在这里拦下，而不是落到 DIRECT。
 	for _, d := range rules.ClaudeDomains() {

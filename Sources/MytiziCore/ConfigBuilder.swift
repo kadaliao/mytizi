@@ -46,6 +46,7 @@ public struct ConfigOptions {
 ///   3. 内网/局域网 DIRECT      —— 含 Apple 推送（TCP 5223）
 ///   4. 国内平台与 CDN DIRECT   —— 纯域名，不受 DNS 漂移影响
 ///   5. 海外固定域名 PROXY      —— 先于 GeoSite，防止数据库过期/DNS 污染；
+///      LinkedIn 域名走 LINKEDIN 组（只选不会被跳到 linkedin.cn 的节点）；
 ///      紧跟 Claude 域名的 UDP REJECT，节点不转发 UDP 时不会掉到 DIRECT
 ///   6. GeoSite 国内 DIRECT、UDP 443/8443 REJECT（让 QUIC 回退 TCP）、GeoSite 海外 PROXY
 ///   7. GEOIP,CN DIRECT         —— 兜底：域名没命中任何列表时按 IP 归属判断
@@ -55,6 +56,8 @@ public enum ConfigBuilder {
     public static let providerPath = "./providers/sub.yaml"
     public static let proxyGroup = "PROXY"
     public static let autoGroup = "AUTO"
+    public static let linkedinGroup = "LINKEDIN"
+    public static let linkedinFallbackGroup = "LINKEDIN-FALLBACK"
     public static let defaultHealthCheckURL = "https://www.gstatic.com/generate_204"
 
     public static func build(_ options: ConfigOptions) -> YAML {
@@ -104,6 +107,27 @@ public enum ConfigBuilder {
             .map([
                 ("name", .string(proxyGroup)), ("type", "select"),
                 ("proxies", .strings([autoGroup])), ("use", .strings([providerName])),
+            ]),
+            // LinkedIn 的兜底：订阅里第一个可用的节点。不能拿 AUTO/PROXY 兜底：
+            // 写进 proxies 的成员会在核心启动的一瞬间被测一次，那时订阅还没加载，
+            // url-test 会把选出的 COMPATIBLE（＝直连）缓存 10 秒，AUTO 被这样"污染"后全部流量都会直连。
+            // fallback 组每次连接都现选、不缓存，所以用它。
+            .map([
+                ("name", .string(linkedinFallbackGroup)), ("type", "fallback"),
+                ("use", .strings([providerName])), ("url", .string(options.healthCheckURL)),
+                ("interval", 300), ("lazy", true),
+            ]),
+            // 用 LinkedIn 本身给每个节点测速，被跳到 linkedin.cn（302）的算不可用。
+            // 兜底组写在 proxies 里，排在订阅节点前面：全部节点都不合格（或还没测过）时，
+            // url-test 退回第一个成员，也就是兜底组选的可用节点。
+            // 不能用按名字过滤的空组，也不能只用订阅节点：空组会塞进 COMPATIBLE（＝直连），
+            // 订阅的第一个节点又常常是"剩余流量"之类的假节点。
+            .map([
+                ("name", .string(linkedinGroup)), ("type", "url-test"),
+                ("proxies", .strings([linkedinFallbackGroup])), ("use", .strings([providerName])),
+                ("url", .string(RuleCatalog.linkedinTestURL)),
+                ("expected-status", .string(RuleCatalog.linkedinExpectedStatus)),
+                ("interval", 600), ("tolerance", 50), ("lazy", true),
             ]),
         ])))
         top.append(("rules", .strings(rules(options))))
@@ -170,6 +194,7 @@ public enum ConfigBuilder {
         rules.append("GEOSITE,private,DIRECT")
         rules += RuleCatalog.directDomains.map { "DOMAIN-SUFFIX,\($0),DIRECT" }
         rules += RuleCatalog.proxyDomains.map { "DOMAIN-SUFFIX,\($0),\(proxyGroup)" }
+        rules += RuleCatalog.linkedinDomains.map { "DOMAIN-SUFFIX,\($0),\(linkedinGroup)" }
         // 出口支持 UDP 时上面的规则先匹配，不受影响；不支持时在这里拦下，而不是落到 DIRECT。
         rules += RuleCatalog.claudeDomains.map { "AND,((NETWORK,UDP),(DOMAIN-SUFFIX,\($0))),REJECT" }
         rules += [

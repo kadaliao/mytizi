@@ -168,6 +168,19 @@ func ClaudeDomains() []string {
 	return nil
 }
 
+// LinkedinDomains 交给单独的组。LinkedIn 按访问时的来源 IP 判断地区：判成大陆就 302 到 www.linkedin.cn
+// （领英职场），不缓存、不靠 cookie。走了代理也可能被跳：按延迟选出的多半是香港等近处节点，
+// 其中一些出口会被 LinkedIn 判成大陆。所以用 LinkedIn 本身测速，只在不被跳转的节点里选。
+// linkedin.cn / licdn.cn 是国内站，不在这里。
+var LinkedinDomains = []string{"linkedin.com", "licdn.com", "lnkd.in"}
+
+// LinkedIn 组的测速地址与期望状态码。mihomo 测速用 HEAD、不跟随跳转，
+// 被判成大陆的出口拿到 302，只有 200 才算可用。
+const (
+	LinkedinTestURL        = "https://www.linkedin.com/"
+	LinkedinExpectedStatus = "200"
+)
+
 func flatten(groups []Group) []string {
 	var out []string
 	for _, g := range groups {

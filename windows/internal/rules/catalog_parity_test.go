@@ -78,6 +78,16 @@ func withoutComments(text string) []string {
 	return out
 }
 
+// staticString 取出 `static let NAME = "..."` 的值。
+func staticString(t *testing.T, source, name string) string {
+	t.Helper()
+	m := regexp.MustCompile(`static let ` + name + ` = "((?:[^"\\]|\\.)*)"`).FindStringSubmatch(source)
+	if m == nil {
+		t.Fatalf("Swift 源码里没有字符串常量 %s", name)
+	}
+	return m[1]
+}
+
 var groupPattern = regexp.MustCompile(`(?s)Group\(name: "([^"]+)", domains: \[(.*?)\]\)`)
 
 func swiftGroups(t *testing.T, source, name string) []Group {
@@ -112,11 +122,20 @@ func TestCatalogMatchesMacOS(t *testing.T) {
 		{"fakeIPFilter", FakeIPFilter},
 		{"snifferSkip", SnifferSkip},
 		{"domesticDNS", DomesticDNS},
+		{"linkedinDomains", LinkedinDomains},
 	}
 	for _, c := range cases {
 		want := staticList(t, source, c.name)
 		if !reflect.DeepEqual(c.got, want) {
 			t.Errorf("%s 与 macOS 版不一致：\n  Windows %q\n  macOS   %q", c.name, c.got, want)
+		}
+	}
+	for _, c := range []struct{ name, got string }{
+		{"linkedinTestURL", LinkedinTestURL},
+		{"linkedinExpectedStatus", LinkedinExpectedStatus},
+	} {
+		if want := staticString(t, source, c.name); c.got != want {
+			t.Errorf("%s 与 macOS 版不一致：Windows %q，macOS %q", c.name, c.got, want)
 		}
 	}
 	for _, c := range []struct {

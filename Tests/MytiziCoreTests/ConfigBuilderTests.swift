@@ -48,13 +48,13 @@ final class RuleCatalogTests: XCTestCase {
     private let domainPattern = "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
 
     func testAllDomainsAreWellFormedLowercase() {
-        for domain in RuleCatalog.directDomains + RuleCatalog.proxyDomains {
+        for domain in RuleCatalog.directDomains + RuleCatalog.proxyDomains + RuleCatalog.linkedinDomains {
             XCTAssertNotNil(domain.range(of: domainPattern, options: .regularExpression), "格式不合法：\(domain)")
         }
     }
 
     func testNoDomainAppearsTwice() {
-        let all = RuleCatalog.directDomains + RuleCatalog.proxyDomains
+        let all = RuleCatalog.directDomains + RuleCatalog.proxyDomains + RuleCatalog.linkedinDomains
         let duplicates = Dictionary(grouping: all, by: { $0 }).filter { $1.count > 1 }.keys.sorted()
         XCTAssertEqual(duplicates, [])
     }
@@ -76,7 +76,7 @@ final class RuleCatalogTests: XCTestCase {
     /// 直连与代理互相不能覆盖，否则同一个域名的去向取决于规则先后，难以推理。
     func testDirectAndProxyListsNeverShadowEachOther() {
         let direct = Set(RuleCatalog.directDomains)
-        for domain in RuleCatalog.proxyDomains {
+        for domain in RuleCatalog.proxyDomains + RuleCatalog.linkedinDomains {
             var candidate = domain
             while true {
                 XCTAssertFalse(direct.contains(candidate), "\(domain) 与直连清单中的 \(candidate) 冲突")
@@ -160,9 +160,50 @@ final class ConfigBuilderTests: XCTestCase {
         for rule in ConfigBuilder.rules(options()) {
             let parts = rule.split(separator: ",").map(String.init)
             XCTAssertTrue(
-                parts.contains { ["DIRECT", "PROXY", "REJECT"].contains($0) } || rule.hasPrefix("AND,"),
+                parts.contains { ["DIRECT", "PROXY", "REJECT", ConfigBuilder.linkedinGroup].contains($0) } || rule.hasPrefix("AND,"),
                 "规则没有已知目标：\(rule)")
         }
+    }
+
+    /// LinkedIn 按来源 IP 把"大陆"访客 302 到 linkedin.cn。它的域名要先于 GeoSite 交给 LINKEDIN 组，
+    /// 国内站 linkedin.cn 不能被拉进来。
+    func testLinkedInGoesToItsOwnGroupBeforeGeoSite() {
+        let rules = ConfigBuilder.rules(options())
+        let geosite = rules.firstIndex(of: "GEOSITE,cn,DIRECT")!
+        for domain in ["linkedin.com", "licdn.com", "lnkd.in"] {
+            guard let i = rules.firstIndex(of: "DOMAIN-SUFFIX,\(domain),LINKEDIN") else {
+                XCTFail("缺少 \(domain) 的规则"); continue
+            }
+            XCTAssertLessThan(i, geosite)
+        }
+        XCTAssertFalse(rules.contains { $0.contains("linkedin.cn") || $0.contains("licdn.cn") })
+    }
+
+    /// 全部节点都被 LinkedIn 跳转时，url-test 退回第一个成员；第一个必须是选可用节点的兜底组，
+    /// 不能是订阅里的某个节点（可能是"剩余流量"之类的假节点），也不能是空组（mihomo 会塞进 COMPATIBLE＝直连）。
+    /// 兜底组也不能是 AUTO/PROXY：启动瞬间被测一次会让 AUTO 缓存 10 秒 COMPATIBLE，全部流量直连；
+    /// 兜底组本身用不缓存结果的 fallback，免得 LinkedIn 在启动后的 10 秒里直连。
+    func testLinkedInGroupTestsWithLinkedInAndFallsBackToItsOwnGroup() {
+        let text = ConfigBuilder.build(options()).render()
+        XCTAssertTrue(text.contains("""
+          - name: "LINKEDIN-FALLBACK"
+            type: "fallback"
+            use:
+              - "sub"
+            url: "https://www.gstatic.com/generate_204"
+        """), text)
+        let group = """
+          - name: "LINKEDIN"
+            type: "url-test"
+            proxies:
+              - "LINKEDIN-FALLBACK"
+            use:
+              - "sub"
+            url: "https://www.linkedin.com/"
+            expected-status: "200"
+        """
+        XCTAssertTrue(text.contains(group), text)
+        XCTAssertFalse(text.contains("\n    filter:"), "按名字过滤可能得到空组，空组等于直连")
     }
 
     func testIPv6IsOffEverywhere() {

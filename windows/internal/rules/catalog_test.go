@@ -10,7 +10,7 @@ var domainPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9
 
 func TestDomainsAreWellFormedAndUnique(t *testing.T) {
 	seen := map[string]bool{}
-	for _, d := range append(append(DirectDomains(), ProxyDomains()...), WindowsDirect...) {
+	for _, d := range append(append(append(DirectDomains(), ProxyDomains()...), WindowsDirect...), LinkedinDomains...) {
 		if !domainPattern.MatchString(d) {
 			t.Errorf("域名格式不对：%q", d)
 		}
@@ -23,7 +23,7 @@ func TestDomainsAreWellFormedAndUnique(t *testing.T) {
 
 // 子域名被父域名覆盖就是冗余；直连与代理互相遮蔽则是错误。
 func TestNoShadowing(t *testing.T) {
-	all := append(append(DirectDomains(), ProxyDomains()...), WindowsDirect...)
+	all := append(append(append(DirectDomains(), ProxyDomains()...), WindowsDirect...), LinkedinDomains...)
 	for _, a := range all {
 		for _, b := range all {
 			if a != b && strings.HasSuffix(a, "."+b) {

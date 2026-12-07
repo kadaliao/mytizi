@@ -72,7 +72,7 @@ com.mytizi.helper（root LaunchDaemon，KeepAlive）
 2. **订阅主机 DIRECT** —— 节点全挂时仍能刷新订阅
 3. **内网/局域网 DIRECT**（含 Apple 推送 TCP 5223）
 4. **国内平台与 CDN 域名 DIRECT**（`RuleCatalog.directGroups`，纯域名，不依赖 DNS）
-5. **海外固定域名 → PROXY**（`RuleCatalog.proxyGroups`）—— 先于 GeoSite，防止数据库过期或 DNS 污染；紧跟 **Claude 域名的 UDP REJECT**：mihomo 遇到出口不支持 UDP 的规则会跳过继续匹配、最后落到 DIRECT，订阅里不带 `udp: true` 的节点会让 Claude 的 UDP 直连、暴露国内 IP
+5. **海外固定域名 → PROXY**（`RuleCatalog.proxyGroups`）—— 先于 GeoSite，防止数据库过期或 DNS 污染；紧跟 **Claude 域名的 UDP REJECT**：mihomo 遇到出口不支持 UDP 的规则会跳过继续匹配、最后落到 DIRECT，订阅里不带 `udp: true` 的节点会让 Claude 的 UDP 直连、暴露国内 IP；**LinkedIn 域名**（`RuleCatalog.linkedinDomains`）走单独的 `LINKEDIN` 组，见下
 6. `GEOSITE,apple@cn / microsoft@cn / cn` DIRECT → **UDP 443/8443 REJECT**（迫使 QUIC 回退 TCP）→ `GEOSITE,geolocation-!cn` PROXY
 7. **`GEOIP,CN` DIRECT** —— 兜底：域名没命中任何列表时按解析出的 IP 归属判断
 8. `MATCH` → PROXY
@@ -83,6 +83,13 @@ com.mytizi.helper（root LaunchDaemon，KeepAlive）
 - 微信图片依赖自家 HTTPDNS 取 CDN 地址后**按 IP 直连**，SNI/Host 只是占位：嗅探器的目标改写会把请求送到别的 CDN 集群，所以 `weixin.qq.com` 在 `sniffer.skip-domain` 里。
 - 飞书 API 与它的图片 CDN（`feishucdn.com`、`byteimg.com`…）必须同一出口。
 - YouTube/Gemini 媒体/Claude 在国内 DNS 污染最严重，解析结果一旦被判成 CN 就直连失败，所以用域名固定走代理。
+
+LinkedIn 为什么单独一个组：LinkedIn 按访问时的来源 IP 判断地区，判成大陆就 302 到 `www.linkedin.cn`（领英职场），不缓存、不靠 cookie。走了代理也可能被跳：AUTO 按延迟选出的多半是香港等近处节点，其中一些出口会被 LinkedIn 判成大陆。
+
+- `LINKEDIN` 是 url-test 组，用 `https://www.linkedin.com/` 给每个节点测速，`expected-status: 200`（mihomo 测速用 HEAD、不跟随跳转，被跳转的出口拿到 302，算不可用），只在不被跳转的节点里按延迟选。
+- 兜底成员 `LINKEDIN-FALLBACK`（订阅里第一个可用节点）写在 `proxies` 里，排在订阅节点前面；全部节点都不合格时 url-test 退回它，结果和没有这个组时一样。
+- 几个踩过的坑：按节点名过滤可能得到空组，mihomo 的空组会塞进 `COMPATIBLE`（等于直连）；只用订阅节点时，全部不合格会退回订阅的第一个节点，那常常是"剩余流量"之类的假节点；拿 AUTO/PROXY 兜底时，写进 `proxies` 的成员会在核心启动瞬间被测一次，那时订阅还没加载，AUTO 会把 `COMPATIBLE` 缓存 10 秒（url-test 的 `singledo`），连接后头 10 秒全部流量直连。兜底组因此用不缓存结果的 `fallback` 类型。
+- 已知代价：刚连上的约 10 秒内，LinkedIn 测速还没完成，访问 LinkedIn 会先走兜底节点，可能仍被跳一次；之后刷新即可。
 
 `RuleCatalog` 的测试保证：格式合法、无重复、无被父域名覆盖的冗余项、直连与代理清单互不遮蔽、上述关键域名一定在列。
 
