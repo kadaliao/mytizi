@@ -1,14 +1,14 @@
 #!/bin/sh
-# 构建 MyTizi.app：通用二进制、内置 mihomo 与 GeoIP/GeoSite、ad-hoc 签名。
+# 构建 MyTizi.app：通用二进制、内置 mihomo 与 GeoIP/GeoSite，签名，可选公证。
 #
 # 环境变量：
 #   VERSION  版本号，默认 0.4.3（Info.plist 与组件清单都会写入）
 #   OUT      输出目录，默认 dist/
 #   ARCHS    目标架构，默认 "arm64 x86_64"（通用二进制）；本机调试可设为 arm64
 #   DMG=1    另外输出 MyTizi-<版本>.dmg
-#
-# 没有 Developer ID，所以只做 ad-hoc 签名、不公证：分发出去的 App 首次打开
-# 需要在「系统设置 → 隐私与安全性」点一次「仍要打开」（dmg 里附了说明）。
+#   SIGN_IDENTITY   签名身份，默认 "-"（ad-hoc，从源码构建不需要证书）；发版用
+#            "Developer ID Application: 名字 (TEAMID)"
+#   NOTARY_PROFILE  设了就公证并把票据钉进 .app 和 dmg，值是 notarytool 存在钥匙串里的凭据名
 set -eu
 
 root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
@@ -17,10 +17,39 @@ BUNDLE_ID="com.mytizi.app"
 VERSION="${VERSION:-0.4.3}"
 OUT="${OUT:-$root/dist}"
 ARCHS="${ARCHS:-arm64 x86_64}"
+SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-}"
 IPC_VERSION="$(sed -n 's/.*ipcVersion = \([0-9][0-9]*\).*/\1/p' "$root/Sources/MytiziKit/AppInfo.swift")"
 
 short_version="$(printf '%s\n' "$VERSION" | sed -n 's/^v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')"
 short_version="${short_version:-0.0.0}"
+
+if [ -n "$NOTARY_PROFILE" ] && [ "$SIGN_IDENTITY" = "-" ]; then
+	printf 'error: 公证需要 Developer ID 签名，请设置 SIGN_IDENTITY\n' >&2
+	exit 1
+fi
+
+# 给一个文件或 .app 签名。Developer ID 要带 hardened runtime 和安全时间戳，公证才收。
+sign() {
+	if [ "$SIGN_IDENTITY" = "-" ]; then
+		codesign --force --sign - --timestamp=none "$1"
+	else
+		codesign --force --sign "$SIGN_IDENTITY" --options runtime --timestamp "$1"
+	fi
+}
+
+# 提交公证并等结果；没通过就让构建失败（notarytool 对没通过的提交也可能返回 0，要看状态）。
+notarize() {
+	result="$(xcrun notarytool submit "$1" --keychain-profile "$NOTARY_PROFILE" --wait --output-format json)"
+	printf '%s\n' "$result"
+	case "$result" in
+	*'"status":"Accepted"'* | *'"status": "Accepted"'*) ;;
+	*)
+		printf 'error: 公证没通过，详情：xcrun notarytool log <id> --keychain-profile %s\n' "$NOTARY_PROFILE" >&2
+		exit 1
+		;;
+	esac
+}
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/mytizi-build.XXXXXX")"
 trap 'rm -rf "$work"' EXIT HUP INT TERM
@@ -114,8 +143,8 @@ PLIST
 
 # 先签内层可执行文件（签名会改变文件内容），再据此生成组件清单，最后签外层 .app。
 # 清单里的哈希必须是最终打进包里的文件的哈希，安装器和 App 都靠它判断组件是否需要更新。
-codesign --force --sign - --timestamp=none "$app/Contents/Helpers/mytizi-helper"
-codesign --force --sign - --timestamp=none "$app/Contents/Resources/core/mihomo"
+sign "$app/Contents/Helpers/mytizi-helper"
+sign "$app/Contents/Resources/core/mihomo"
 
 sha() { shasum -a 256 "$1" | awk '{print $1}'; }
 cat >"$app/Contents/Resources/core/components.json" <<JSON
@@ -131,8 +160,16 @@ cat >"$app/Contents/Resources/core/components.json" <<JSON
 }
 JSON
 
-codesign --force --sign - --timestamp=none "$app"
+sign "$app"
 codesign --verify --strict "$app"
+
+if [ -n "$NOTARY_PROFILE" ]; then
+	# 先公证 .app 并钉上票据，再打包：装好后第一次打开就算没联网也能通过检查。
+	ditto -c -k --keepParent "$app" "$work/notarize.zip"
+	notarize "$work/notarize.zip"
+	xcrun stapler staple "$app"
+	spctl -a -vv -t exec "$app"
+fi
 
 mkdir -p "$OUT"
 rm -rf "$OUT/$APP_NAME.app"
@@ -147,6 +184,14 @@ if [ "${DMG:-}" = "1" ]; then
 	cp "$root/scripts/dmg-readme.txt" "$stage/首次打开请先看这里.txt"
 	rm -f "$OUT/$dmg_name"
 	hdiutil create -quiet -volname "$APP_NAME" -srcfolder "$stage" -fs HFS+ -format UDZO "$OUT/$dmg_name"
+	if [ "$SIGN_IDENTITY" != "-" ]; then
+		codesign --force --sign "$SIGN_IDENTITY" --timestamp "$OUT/$dmg_name"
+	fi
+	if [ -n "$NOTARY_PROFILE" ]; then
+		notarize "$OUT/$dmg_name"
+		xcrun stapler staple "$OUT/$dmg_name"
+		spctl -a -vv -t open --context context:primary-signature "$OUT/$dmg_name"
+	fi
 	printf '已生成 %s\n' "$OUT/$dmg_name"
 fi
 printf '已生成 %s（%s，%s）\n' "$OUT/$APP_NAME.app" "$VERSION" "$ARCHS"

@@ -436,8 +436,7 @@ final class AppModel: ObservableObject {
 extension AppModel {
     // MARK: 检查更新
 
-    /// 打开 App 后或每天一次自动检查；更新只做“提示 + 打开下载页”，不自动替换 App
-    /// （ad-hoc 签名、未公证的 App 自动覆盖会被 Gatekeeper 拦下）。
+    /// 打开 App 后或每天一次自动检查；更新只做“提示 + 打开下载页”，不自动替换 App。
     private func checkForUpdatesIfDue() async {
         guard settings.autoCheckUpdates, !isCheckingUpdate else { return }
         guard AppVersion(Self.appVersion) != nil else { return }  // dev / 非版本构建不联网打扰

@@ -84,8 +84,7 @@ public struct AppVersion: Comparable, Equatable, CustomStringConvertible {
 }
 
 /// 更新检测。刻意不引入 Sparkle 之类的更新框架：
-/// App 是 ad-hoc 签名、未公证，自动替换 App 会被 Gatekeeper 拦下；
-/// 所以这里只负责“发现有新版本”，然后打开下载页让用户手动覆盖安装。
+/// 这里只负责“发现有新版本”，然后打开下载页让用户手动覆盖安装。
 ///
 /// 用 `releases/latest` 的重定向拿版本号（`/releases/tag/vX.Y.Z`），
 /// 不调 GitHub API，避免未登录调用每小时 60 次的限流。
