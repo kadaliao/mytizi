@@ -7,11 +7,13 @@
 //  4. 内网/局域网 DIRECT
 //  5. 国内平台与 CDN DIRECT   —— 纯域名，不受 DNS 漂移影响
 //  6. 海外固定域名 PROXY      —— 先于 GeoSite，防止数据库过期/DNS 污染；
+//     每个域名前面先 REJECT 它的 UDP 443/8443，让 QUIC 回退 TCP；
 //     LinkedIn 域名走 LINKEDIN 组（只选不会被跳到 linkedin.cn 的节点）；
 //     紧跟 Claude 域名的 UDP REJECT，节点不转发 UDP 时不会掉到 DIRECT
 //  7. GeoSite 国内 DIRECT、UDP 443/8443 REJECT（让 QUIC 回退 TCP）、GeoSite 海外 PROXY
 //  8. GEOIP,CN DIRECT         —— 兜底
-//  9. MATCH PROXY
+//  9. 其余 UDP                —— 走 PROXY；节点不转发 UDP 时只放行校时与 Apple 网段，别的 REJECT
+//  10. MATCH PROXY
 //
 // 与 macOS 版的差异（都是 Windows 网络栈决定的）：
 //   - tun.strict-route 打开：mihomo 用随进程消失的 WFP 动态规则拦掉其他网卡上的 53 端口和全部 IPv6 出站，
@@ -36,7 +38,11 @@ const (
 	AutoGroup             = "AUTO"
 	LinkedinGroup         = "LINKEDIN"
 	LinkedinFallbackGroup = "LINKEDIN-FALLBACK"
-	DefaultHealthCheckURL = "https://www.gstatic.com/generate_204"
+	// DefaultHealthCheckURL 必须是中转服务器也会送去境外的域名。gstatic 在国内有节点、被 geosite:cn 收录，
+	// 自带国内分流的中转节点会从国内直接访问它：境外那一段断了，测速照样通过，延迟也偏低。
+	DefaultHealthCheckURL = "https://cp.cloudflare.com/generate_204"
+	// LegacyHealthCheckURL 是 0.4.4 及更早的默认值，已写进用户的 settings.json，读取时换成新的默认值。
+	LegacyHealthCheckURL = "https://www.gstatic.com/generate_204"
 )
 
 // Options 是生成配置所需的全部输入。
@@ -239,6 +245,13 @@ func Rules(o Options) []string {
 	for _, d := range rules.DirectDomains() {
 		out = append(out, "DOMAIN-SUFFIX,"+d+",DIRECT")
 	}
+	// 必须排在这些域名的代理规则之前：节点支持 UDP 时代理规则会先接住 QUIC，后面的通用拦截轮不到。
+	// UDP 的目标由核心用国内 DNS 解析，这些域名大多被污染，QUIC 发出去也没有回应，浏览器要等它超时才退回 TCP。
+	for _, list := range [][]string{rules.ProxyDomains(), rules.LinkedinDomains} {
+		for _, d := range list {
+			out = append(out, "AND,((NETWORK,UDP),(DST-PORT,443/8443),(DOMAIN-SUFFIX,"+d+")),REJECT")
+		}
+	}
 	for _, d := range rules.ProxyDomains() {
 		out = append(out, "DOMAIN-SUFFIX,"+d+","+ProxyGroup)
 	}
@@ -257,6 +270,13 @@ func Rules(o Options) []string {
 		"AND,((NETWORK,UDP),(DST-PORT,8443)),REJECT",
 		"GEOSITE,geolocation-!cn,"+ProxyGroup,
 		"GEOIP,CN,DIRECT",
+		// mihomo 会跳过出口不支持 UDP 的规则，全部跳过后直连，对方就看到真实 IP，所以最后要 REJECT。
+		// 节点支持 UDP 时第一条就接住了，后面三条只在不支持时生效：校时没有 TCP 可退，
+		// FaceTime 的中转服务器在 Apple 自有网段，这两样照旧直连（Windows 上保持与 macOS 版一致）。
+		"NETWORK,UDP,"+ProxyGroup,
+		"AND,((NETWORK,UDP),(DST-PORT,123)),DIRECT",
+		"AND,((NETWORK,UDP),(IP-CIDR,17.0.0.0/8)),DIRECT",
+		"NETWORK,UDP,REJECT",
 		"MATCH,"+ProxyGroup,
 	)
 	return out

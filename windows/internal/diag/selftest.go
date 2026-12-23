@@ -108,7 +108,7 @@ var Probes = []Probe{
 	// 腾讯的根域名（qpic.cn）不会返回内容，换成一个真实的静态图片，避免把"CDN 正常"误报成超时。
 	{"国内 CDN（腾讯图片）", "https://thirdqq.qlogo.cn/g?b=sdk&nk=10000&s=100", RouteDirect},
 	{"国内 CDN（阿里）", "https://g.alicdn.com/", RouteDirect},
-	{"海外（gstatic 204）", "https://www.gstatic.com/generate_204", RouteProxy},
+	{"海外（Cloudflare 204）", "https://cp.cloudflare.com/generate_204", RouteProxy},
 	{"海外（google）", "https://www.google.com/generate_204", RouteProxy},
 }
 

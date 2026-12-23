@@ -84,7 +84,7 @@ func (s Store) Load() Settings {
 	if err := json.Unmarshal(data, &result); err != nil {
 		return Default()
 	}
-	if result.HealthCheckURL == "" {
+	if result.HealthCheckURL == "" || result.HealthCheckURL == config.LegacyHealthCheckURL {
 		result.HealthCheckURL = config.DefaultHealthCheckURL
 	}
 	return result

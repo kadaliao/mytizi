@@ -46,11 +46,13 @@ public struct ConfigOptions {
 ///   3. 内网/局域网 DIRECT      —— 含 Apple 推送（TCP 5223）
 ///   4. 国内平台与 CDN DIRECT   —— 纯域名，不受 DNS 漂移影响
 ///   5. 海外固定域名 PROXY      —— 先于 GeoSite，防止数据库过期/DNS 污染；
+///      每个域名前面先 REJECT 它的 UDP 443/8443，让 QUIC 回退 TCP；
 ///      LinkedIn 域名走 LINKEDIN 组（只选不会被跳到 linkedin.cn 的节点）；
 ///      紧跟 Claude 域名的 UDP REJECT，节点不转发 UDP 时不会掉到 DIRECT
 ///   6. GeoSite 国内 DIRECT、UDP 443/8443 REJECT（让 QUIC 回退 TCP）、GeoSite 海外 PROXY
 ///   7. GEOIP,CN DIRECT         —— 兜底：域名没命中任何列表时按 IP 归属判断
-///   8. MATCH PROXY
+///   8. 其余 UDP                —— 走 PROXY；节点不转发 UDP 时只放行校时与 Apple 网段，别的 REJECT
+///   9. MATCH PROXY
 public enum ConfigBuilder {
     public static let providerName = "sub"
     public static let providerPath = "./providers/sub.yaml"
@@ -58,7 +60,11 @@ public enum ConfigBuilder {
     public static let autoGroup = "AUTO"
     public static let linkedinGroup = "LINKEDIN"
     public static let linkedinFallbackGroup = "LINKEDIN-FALLBACK"
-    public static let defaultHealthCheckURL = "https://www.gstatic.com/generate_204"
+    /// 测速地址必须是中转服务器也会送去境外的域名。gstatic 在国内有节点、被 geosite:cn 收录，
+    /// 自带国内分流的中转节点会从国内直接访问它：境外那一段断了，测速照样通过，延迟也偏低。
+    public static let defaultHealthCheckURL = "https://cp.cloudflare.com/generate_204"
+    /// 0.4.4 及更早的默认测速地址，已写进用户的 settings.json，读取时换成新的默认值。
+    static let legacyHealthCheckURL = "https://www.gstatic.com/generate_204"
 
     public static func build(_ options: ConfigOptions) -> YAML {
         var top: [(String, YAML)] = [
@@ -193,6 +199,11 @@ public enum ConfigBuilder {
         rules += RuleCatalog.privateIPv4.map { "IP-CIDR,\($0),DIRECT,no-resolve" }
         rules.append("GEOSITE,private,DIRECT")
         rules += RuleCatalog.directDomains.map { "DOMAIN-SUFFIX,\($0),DIRECT" }
+        // 必须排在这些域名的代理规则之前：节点支持 UDP 时代理规则会先接住 QUIC，后面的通用拦截轮不到。
+        // UDP 的目标由核心用国内 DNS 解析，这些域名大多被污染，QUIC 发出去也没有回应，浏览器要等它超时才退回 TCP。
+        rules += (RuleCatalog.proxyDomains + RuleCatalog.linkedinDomains).map {
+            "AND,((NETWORK,UDP),(DST-PORT,443/8443),(DOMAIN-SUFFIX,\($0))),REJECT"
+        }
         rules += RuleCatalog.proxyDomains.map { "DOMAIN-SUFFIX,\($0),\(proxyGroup)" }
         rules += RuleCatalog.linkedinDomains.map { "DOMAIN-SUFFIX,\($0),\(linkedinGroup)" }
         // 出口支持 UDP 时上面的规则先匹配，不受影响；不支持时在这里拦下，而不是落到 DIRECT。
@@ -205,6 +216,13 @@ public enum ConfigBuilder {
             "AND,((NETWORK,UDP),(DST-PORT,8443)),REJECT",
             "GEOSITE,geolocation-!cn,\(proxyGroup)",
             "GEOIP,CN,DIRECT",
+            // mihomo 会跳过出口不支持 UDP 的规则，全部跳过后直连，对方就看到真实 IP，所以最后要 REJECT。
+            // 节点支持 UDP 时第一条就接住了，后面三条只在不支持时生效：校时没有 TCP 可退，
+            // FaceTime 的中转服务器在 Apple 自有网段，这两样照旧直连。
+            "NETWORK,UDP,\(proxyGroup)",
+            "AND,((NETWORK,UDP),(DST-PORT,123)),DIRECT",
+            "AND,((NETWORK,UDP),(IP-CIDR,17.0.0.0/8)),DIRECT",
+            "NETWORK,UDP,REJECT",
             "MATCH,\(proxyGroup)",
         ]
         return rules

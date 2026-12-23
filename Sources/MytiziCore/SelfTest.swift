@@ -77,7 +77,7 @@ public enum SelfTest {
         // 腾讯的根域名（qpic.cn）不会返回内容，用它自检会把“CDN 正常”误报成超时；换成一个真实的静态图片。
         Probe(name: "国内 CDN（腾讯图片）", url: "https://thirdqq.qlogo.cn/g?b=sdk&nk=10000&s=100", expected: .direct),
         Probe(name: "国内 CDN（阿里）", url: "https://g.alicdn.com/", expected: .direct),
-        Probe(name: "海外（gstatic 204）", url: "https://www.gstatic.com/generate_204", expected: .proxy),
+        Probe(name: "海外（Cloudflare 204）", url: "https://cp.cloudflare.com/generate_204", expected: .proxy),
         Probe(name: "海外（google）", url: "https://www.google.com/generate_204", expected: .proxy),
     ]
 

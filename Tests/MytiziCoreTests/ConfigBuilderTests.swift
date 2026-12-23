@@ -143,6 +143,41 @@ final class ConfigBuilderTests: XCTestCase {
         XCTAssertEqual(rules.last, "MATCH,PROXY", "兜底必须是代理，且是最后一条")
     }
 
+    /// 节点支持 UDP 时，代理规则会先接住 QUIC；拦截必须排在它前面，QUIC 才会回退 TCP。
+    func testQUICIsRejectedBeforeEachPinnedProxyRule() {
+        let rules = ConfigBuilder.rules(options())
+        let targets = RuleCatalog.proxyDomains.map { ($0, "PROXY") } + RuleCatalog.linkedinDomains.map { ($0, "LINKEDIN") }
+        for (domain, group) in targets {
+            guard let reject = rules.firstIndex(of: "AND,((NETWORK,UDP),(DST-PORT,443/8443),(DOMAIN-SUFFIX,\(domain))),REJECT"),
+                  let proxy = rules.firstIndex(of: "DOMAIN-SUFFIX,\(domain),\(group)")
+            else { XCTFail("缺少 \(domain) 的规则"); continue }
+            XCTAssertLessThan(reject, proxy, domain)
+        }
+    }
+
+    /// 节点不支持 UDP 时 mihomo 会跳过 PROXY 规则、最后直连；兜底必须先试节点，再放行校时与 Apple，最后拒绝。
+    func testUnmatchedUDPNeverFallsThroughToDirect() {
+        XCTAssertEqual(Array(ConfigBuilder.rules(options()).suffix(6)), [
+            "GEOIP,CN,DIRECT",
+            "NETWORK,UDP,PROXY",
+            "AND,((NETWORK,UDP),(DST-PORT,123)),DIRECT",
+            "AND,((NETWORK,UDP),(IP-CIDR,17.0.0.0/8)),DIRECT",
+            "NETWORK,UDP,REJECT",
+            "MATCH,PROXY",
+        ])
+    }
+
+    /// gstatic 会被自带国内分流的中转节点直连，测不到境外那一段；旧设置里存的默认值要换掉，用户自己填的不动。
+    func testLegacyHealthCheckURLIsMigrated() throws {
+        func load(_ json: String) throws -> String {
+            try SettingsStore.decoder.decode(AppSettings.self, from: Data(json.utf8)).healthCheckURL
+        }
+        XCTAssertFalse(ConfigBuilder.defaultHealthCheckURL.contains("gstatic"))
+        XCTAssertEqual(try load(#"{"healthCheckURL": "https://www.gstatic.com/generate_204"}"#), ConfigBuilder.defaultHealthCheckURL)
+        XCTAssertEqual(try load("{}"), ConfigBuilder.defaultHealthCheckURL)
+        XCTAssertEqual(try load(#"{"healthCheckURL": "https://example.com/204"}"#), "https://example.com/204")
+    }
+
     func testClaudeUDPIsRejectedRightAfterItsProxyRule() {
         let rules = ConfigBuilder.rules(options())
         XCTAssertFalse(RuleCatalog.claudeDomains.isEmpty)
@@ -190,7 +225,7 @@ final class ConfigBuilderTests: XCTestCase {
             type: "fallback"
             use:
               - "sub"
-            url: "https://www.gstatic.com/generate_204"
+            url: "https://cp.cloudflare.com/generate_204"
         """), text)
         let group = """
           - name: "LINKEDIN"

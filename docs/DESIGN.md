@@ -72,10 +72,13 @@ com.mytizi.helper（root LaunchDaemon，KeepAlive）
 2. **订阅主机 DIRECT** —— 节点全挂时仍能刷新订阅
 3. **内网/局域网 DIRECT**（含 Apple 推送 TCP 5223）
 4. **国内平台与 CDN 域名 DIRECT**（`RuleCatalog.directGroups`，纯域名，不依赖 DNS）
-5. **海外固定域名 → PROXY**（`RuleCatalog.proxyGroups`）—— 先于 GeoSite，防止数据库过期或 DNS 污染；紧跟 **Claude 域名的 UDP REJECT**：mihomo 遇到出口不支持 UDP 的规则会跳过继续匹配、最后落到 DIRECT，订阅里不带 `udp: true` 的节点会让 Claude 的 UDP 直连、暴露国内 IP；**LinkedIn 域名**（`RuleCatalog.linkedinDomains`）走单独的 `LINKEDIN` 组，见下
+5. **海外固定域名 → PROXY**（`RuleCatalog.proxyGroups`）—— 先于 GeoSite，防止数据库过期或 DNS 污染；每个域名的代理规则之前先 **REJECT 它的 UDP 443/8443**：节点支持 UDP 时代理规则会先接住 QUIC，第 6 级的通用拦截轮不到，而 UDP 目标由核心用国内 DNS 解析，被污染的域名（YouTube、Google）发出去没有回应；紧跟 **Claude 域名的 UDP REJECT**：mihomo 遇到出口不支持 UDP 的规则会跳过继续匹配、最后落到 DIRECT，订阅里不带 `udp: true` 的节点会让 Claude 的 UDP 直连、暴露国内 IP；**LinkedIn 域名**（`RuleCatalog.linkedinDomains`）走单独的 `LINKEDIN` 组，见下
 6. `GEOSITE,apple@cn / microsoft@cn / cn` DIRECT → **UDP 443/8443 REJECT**（迫使 QUIC 回退 TCP）→ `GEOSITE,geolocation-!cn` PROXY
 7. **`GEOIP,CN` DIRECT** —— 兜底：域名没命中任何列表时按解析出的 IP 归属判断
-8. `MATCH` → PROXY
+8. **其余 UDP** → PROXY；节点不转发 UDP 时，只有校时（123 端口）和 Apple 网段（FaceTime）直连，别的 REJECT，否则会落到 DIRECT、暴露真实 IP
+9. `MATCH` → PROXY
+
+测速地址用 `cp.cloudflare.com` 而不是常见的 `www.gstatic.com`：后者在国内有节点、被 `geosite:cn` 收录，自带国内分流的中转节点会从国内直接访问它，境外那一段断了测速照样通过。旧版本已把它写进 `settings.json`，读取设置时自动换成新地址。
 
 为什么国内 CDN 不能只靠 `GEOIP,CN`（继承自同类工具的踩坑记录）：
 
@@ -149,7 +152,7 @@ core.lock           固定的 mihomo 版本与 SHA-256
 
 ## 9. 验证状态（诚实版）
 
-**已自动化验证**（`swift test`，93 项，约 5 秒）
+**已自动化验证**（`swift test`，86 项，约 5 秒）
 
 - 配置：生成的配置通过真实 mihomo v1.19.32 的 `-t`；规则阶梯顺序、IPv6 全关、TUN/DNS 默认值。
 - 订阅：本地 HTTP 服务器上的真实 `URLSession` 抓取（头部、HTTP 错误、网页、不可达）；**Clash YAML 与 base64 的 ss/trojan/vmess 列表都由真实 mihomo 解析出节点**；垃圾内容得到 0 节点。

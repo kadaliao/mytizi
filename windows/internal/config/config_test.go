@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kadaliao/mytizi/windows/internal/rules"
 	"github.com/kadaliao/mytizi/windows/internal/testutil"
 	y "github.com/kadaliao/mytizi/windows/internal/yamlx"
 )
@@ -78,6 +79,8 @@ func TestRuleLadderOrder(t *testing.T) {
 		"IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
 		"GEOSITE,private,DIRECT",
 		"DOMAIN-SUFFIX,qq.com,DIRECT",
+		"AND,((NETWORK,UDP),(DST-PORT,443/8443),(DOMAIN-SUFFIX,youtube.com)),REJECT",
+		"AND,((NETWORK,UDP),(DST-PORT,443/8443),(DOMAIN-SUFFIX,linkedin.com)),REJECT",
 		"DOMAIN-SUFFIX,youtube.com,PROXY",
 		"DOMAIN-SUFFIX,claude.ai,PROXY",
 		"DOMAIN-SUFFIX,linkedin.com,LINKEDIN",
@@ -87,6 +90,10 @@ func TestRuleLadderOrder(t *testing.T) {
 		"AND,((NETWORK,UDP),(DST-PORT,8443)),REJECT",
 		"GEOSITE,geolocation-!cn,PROXY",
 		"GEOIP,CN,DIRECT",
+		"NETWORK,UDP,PROXY",
+		"AND,((NETWORK,UDP),(DST-PORT,123)),DIRECT",
+		"AND,((NETWORK,UDP),(IP-CIDR,17.0.0.0/8)),DIRECT",
+		"NETWORK,UDP,REJECT",
 		"MATCH,PROXY",
 	}
 	last := -1
@@ -102,6 +109,24 @@ func TestRuleLadderOrder(t *testing.T) {
 	}
 	if rules[len(rules)-1] != "MATCH,PROXY" {
 		t.Fatal("MATCH 必须是最后一条")
+	}
+}
+
+// 节点支持 UDP 时，代理规则会先接住 QUIC；拦截必须排在它前面，QUIC 才会回退 TCP。
+func TestQUICIsRejectedBeforeEachPinnedProxyRule(t *testing.T) {
+	list := Rules(Options{})
+	check := func(domain, group string) {
+		reject := indexOf(list, "AND,((NETWORK,UDP),(DST-PORT,443/8443),(DOMAIN-SUFFIX,"+domain+")),REJECT")
+		proxy := indexOf(list, "DOMAIN-SUFFIX,"+domain+","+group)
+		if reject < 0 || proxy < 0 || reject > proxy {
+			t.Errorf("%s 的 QUIC 拦截应在代理规则之前（%d、%d）", domain, reject, proxy)
+		}
+	}
+	for _, d := range rules.ProxyDomains() {
+		check(d, ProxyGroup)
+	}
+	for _, d := range rules.LinkedinDomains {
+		check(d, LinkedinGroup)
 	}
 }
 
@@ -130,7 +155,7 @@ func TestLinkedInGoesToItsOwnGroupBeforeGeoSite(t *testing.T) {
 func TestLinkedInGroupTestsWithLinkedInAndFallsBackToItsOwnGroup(t *testing.T) {
 	text := y.Render(Build(Options{ControllerPort: 9097, ControllerSecret: "s"}))
 	for _, want := range []string{
-		"  - name: \"LINKEDIN-FALLBACK\"\n    type: \"fallback\"\n    use:\n      - \"sub\"\n    url: \"https://www.gstatic.com/generate_204\"\n",
+		"  - name: \"LINKEDIN-FALLBACK\"\n    type: \"fallback\"\n    use:\n      - \"sub\"\n    url: \"https://cp.cloudflare.com/generate_204\"\n",
 		"  - name: \"LINKEDIN\"\n    type: \"url-test\"\n    proxies:\n      - \"LINKEDIN-FALLBACK\"\n    use:\n      - \"sub\"\n" +
 			"    url: \"https://www.linkedin.com/\"\n    expected-status: \"200\"\n",
 	} {

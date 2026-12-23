@@ -91,7 +91,8 @@ public struct AppSettings: Codable, Equatable {
         subscription = try container.decodeIfPresent(SubscriptionRecord.self, forKey: .subscription)
         disableIPv6 = try container.decodeIfPresent(Bool.self, forKey: .disableIPv6) ?? true
         takeOverDNS = try container.decodeIfPresent(Bool.self, forKey: .takeOverDNS) ?? true
-        healthCheckURL = try container.decodeIfPresent(String.self, forKey: .healthCheckURL) ?? ConfigBuilder.defaultHealthCheckURL
+        let savedURL = try container.decodeIfPresent(String.self, forKey: .healthCheckURL)
+        healthCheckURL = savedURL.flatMap { $0 == ConfigBuilder.legacyHealthCheckURL ? nil : $0 } ?? ConfigBuilder.defaultHealthCheckURL
         autoConnectOnLaunch = try container.decodeIfPresent(Bool.self, forKey: .autoConnectOnLaunch) ?? false
         autoCheckUpdates = try container.decodeIfPresent(Bool.self, forKey: .autoCheckUpdates) ?? true
         lastUpdateCheck = try container.decodeIfPresent(Date.self, forKey: .lastUpdateCheck)

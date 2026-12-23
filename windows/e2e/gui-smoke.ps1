@@ -80,7 +80,7 @@ proxies:
     "usage": {"upload": 1073741824, "download": 41943040000, "total": 199990000000, "expire": "2027-01-18T00:00:00Z"}
   },
   "strictRoute": true,
-  "healthCheckURL": "https://www.gstatic.com/generate_204",
+  "healthCheckURL": "https://cp.cloudflare.com/generate_204",
   "autoConnectOnLaunch": true,
   "autoCheckUpdates": false
 }
