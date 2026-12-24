@@ -85,6 +85,7 @@ public enum DiagnosticsReport {
         > 4. 订阅由 App 抓取后交给 mihomo 作为 file provider 解析；订阅自带的规则不会被使用。GeoIP/GeoSite 数据库随 App 内置，核心不会联网更新。
         > 5. 核心日志里 `match X using Y` 表示该连接命中的规则和出口：`DIRECT` 是直连，`PROXY[…]` 是走代理，`LINKEDIN[…]` 是 LinkedIn 专用组选的节点（只选不会被跳到 linkedin.cn 的节点），`REJECT` 是拒绝。
         > 6. 核心的出站网卡固定在物理默认网卡上（`interface-name`，后台组件随网络变化更新）。Tailscale 等 VPN 可以共存：它们的地址段（100.64.0.0/10）不进本 App 的 TUN；但它们开启 exit node 会接管默认路由，开启「Override DNS servers」会让解析绕过 mihomo，这两种情况诊断会单独指出。
+        > 7. Claude 直连保护（默认开启）：后台组件用系统防火墙 pf 拦掉所有不经 utun、直接发往 Anthropic 网段的连接（锚点 `\(DirectBlockSpec.anchor)`，规则文件 `\(SystemPaths.directBlockRules)`）。它与核心是否在运行无关：没连接、断开、核心崩溃时照样生效，开机后由后台组件重新加载。连接着的时候不影响 Claude。
         >
         > **常见现象 → 可能原因**
         > - 国内网站 / 微信图片 / 飞书打不开或很慢 → 命中了 `PROXY`（在日志里搜该域名），需要补直连域名；或 DNS 没被接管。
@@ -92,6 +93,7 @@ public enum DiagnosticsReport {
         > - 日志里大量 `dial PROXY … context deadline exceeded`，而直连自检正常 → **节点服务器连不上**（不是规则问题）：先查节点地址/端口、DDNS、IPv6。
         > - 日志里 `dial PROXY` 伴随 `tls:` / `EOF` / 认证错误 → 节点能连上但协议或密码/UUID 不对。
         > - 全部打不开 → 后台组件没运行、系统 DNS 没指向 `\(AppInfo.tunDNS)`、另一个代理/TUN 冲突、残留的 `/etc/resolver/*` 指向已关闭的本地端口。
+        > - 没连接时 Claude 打不开、立刻报“连接被拒绝” → Claude 直连保护在起作用，属于预期，连接后恢复。连接着也打不开才是问题。
         > - 断开后断网 → 网络恢复点没有执行：检查网络服务的 DNS 是否还是 `\(AppInfo.tunDNS)`。
         >
         > **隐私**：订阅链接、控制密钥、节点密码与 UUID 已移除。\(includeFullLogs ? "这是**完整版**，日志里有用户访问过的域名，发给别人之前请自行确认。" : "这是摘要版，不含连接日志。")
@@ -131,8 +133,31 @@ public enum DiagnosticsReport {
             lines.append("- 已安装清单：core \(manifest.core)，地理库 \(manifest.geoPublishedAt)，App \(manifest.appVersion)")
         }
         lines.append("- 设置：接管 DNS \(input.settings.takeOverDNS)，关闭 IPv6 \(input.settings.disableIPv6)，测速地址 \(input.settings.healthCheckURL)")
+        lines.append("- Claude 直连保护：" + directBlockSummary(input))
         lines.append("")
         return lines
+    }
+
+    static func directBlockSummary(_ input: DiagnosticsInput) -> String {
+        guard input.settings.blockClaudeDirect else { return "关闭" }
+        if input.installState == .notInstalled { return "开启，但后台组件还没有安装，第一次连接后生效" }
+        guard let status = input.helperStatus else { return "开启，但后台组件没有运行，规则是否还在未知" }
+        guard let block = status.directBlock else { return "开启，但后台组件是旧版，还没有生效" }
+        guard block.enabled else { return "开启，但还没有同步到后台组件" }
+        var parts = ["开启"]
+        switch block.active {
+        case true?: parts.append("后台组件核对：生效")
+        case false?: parts.append("后台组件核对：没有生效（\(block.problem ?? "原因未知")）")
+        case nil: parts.append("后台组件核对：规则已加载，尚未自检")
+        }
+        if let checked = block.checkedAt { parts.append("核对于 \(DiagnosticsAnalyzer.format(checked))") }
+        switch input.directBlockProbe {
+        case .blocked: parts.append("本次自检：从物理网卡发往 \(DirectBlockSpec.selfTestAddress) 的连接被拦住")
+        case let .notBlocked(reason): parts.append("本次自检：没有被拦住（\(reason)）")
+        case .offline: parts.append("本次自检：没有可用的网络，未测")
+        case nil: break
+        }
+        return parts.joined(separator: "；")
     }
 
     static func subscriptionSection(_ input: DiagnosticsInput) -> [String] {
@@ -207,6 +232,7 @@ public enum DiagnosticsReport {
             "| 自定义规则 | `\(paths.customRules.path)` |",
             "| 最近配置（脱敏） | `\(paths.lastConfigRedacted.path)` |",
             "| 网络恢复点 | `\(SystemPaths.networkState)`（存在表示有未还原的改动） |",
+            "| Claude 直连保护 | 规则 `\(SystemPaths.directBlockRules)`，开关 `\(SystemPaths.directBlockState)` |",
             "| 已安装组件清单 | `\(SystemPaths.componentsManifest)` |",
             "",
             "常用排查命令：",
@@ -217,6 +243,7 @@ public enum DiagnosticsReport {
             "netstat -rn -f inet | head -30",
             "ls -la /etc/resolver; networksetup -getdnsservers Wi-Fi",
             "sudo launchctl print system/\(AppInfo.helperLabel)",
+            "sudo pfctl -a '\(DirectBlockSpec.anchor)' -s rules | tail -3; sudo pfctl -s info | head -1",
             "```",
             "",
         ]

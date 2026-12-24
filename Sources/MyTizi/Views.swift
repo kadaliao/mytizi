@@ -266,7 +266,10 @@ struct StatusSection: View {
             return "\(node)\(delay.map { " · \($0) ms" } ?? "")\(started)"
         case let .connecting(step): return step
         case .failed: return "点击重试"
-        default: return "点击上方按钮连接"
+        default:
+            // 直连保护生效时，没连接就打不开 Claude：先说一声，免得用户以为是 Claude 坏了。
+            return model.helperStatus?.directBlock?.active == true
+                ? "点击上方按钮连接\n未连接时 Claude 已被拦住，不会直连" : "点击上方按钮连接"
         }
     }
 
@@ -489,6 +492,22 @@ struct AdvancedSheet: View {
                     Text("IPv6 流量不经过虚拟网卡，会绕过规则。断开后自动恢复原设置。").font(.caption).foregroundStyle(.secondary)
                 }
             }
+            Toggle(isOn: Binding(
+                get: { model.settings.blockClaudeDirect },
+                set: { value in Task { await model.setBlockClaudeDirect(value) } }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Claude 直连保护")
+                    Text("没连接时拦住 Claude，不让它从本机 IP 直连（大陆 IP 直连会被封号）。立即生效，重启电脑后仍然有效。")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let problem = directBlockProblem {
+                        Text("没有生效：\(problem)")
+                            .font(.caption).foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
             Toggle(isOn: binding(\.autoConnectOnLaunch)) { Text("打开 App 时自动连接") }
             Toggle(isOn: binding(\.autoCheckUpdates)) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -536,9 +555,15 @@ struct AdvancedSheet: View {
                 Task { await model.removeSubscription() }
             }
         }
-        .confirmationDialog("卸载后会断开连接并移除系统里的后台组件，需要管理员授权。", isPresented: $confirmUninstall) {
+        .confirmationDialog("卸载后会断开连接并移除系统里的后台组件，Claude 直连保护也随之失效，需要管理员授权。", isPresented: $confirmUninstall) {
             Button("卸载", role: .destructive) { Task { await model.uninstallComponents() } }
         }
+    }
+
+    /// 开着却没有生效时的原因（来自后台组件最近一次核对）。
+    private var directBlockProblem: String? {
+        guard model.settings.blockClaudeDirect, let block = model.helperStatus?.directBlock, block.active == false else { return nil }
+        return block.problem ?? "原因未知，可以复制诊断信息排查"
     }
 
     private func binding(_ keyPath: WritableKeyPath<AppSettings, Bool>) -> Binding<Bool> {

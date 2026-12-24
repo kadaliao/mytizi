@@ -9,6 +9,8 @@ public enum HelperMethod: String, Codable {
     case stop
     /// 只替换 core-home 下的文件（订阅刷新），不重启核心。
     case updateFiles
+    /// 打开或关闭 Claude 直连保护。立即生效；helper 会记住，重启后自己重新加载规则。
+    case setDirectBlock
 }
 
 /// 写入 core-home 的文件。path 必须是 `providers/` 下的相对路径，helper 会再校验一次。
@@ -56,11 +58,14 @@ public struct HelperRequest: Codable {
     public var method: HelperMethod
     public var start: StartParams?
     public var files: [HelperFile]?
+    /// setDirectBlock 的参数。
+    public var directBlock: Bool?
 
-    public init(method: HelperMethod, start: StartParams? = nil, files: [HelperFile]? = nil) {
+    public init(method: HelperMethod, start: StartParams? = nil, files: [HelperFile]? = nil, directBlock: Bool? = nil) {
         self.method = method
         self.start = start
         self.files = files
+        self.directBlock = directBlock
     }
 }
 
@@ -121,6 +126,25 @@ public struct CoreExit: Codable, Equatable {
     }
 }
 
+/// Claude 直连保护的状态（见 DirectBlockSpec）。
+public struct DirectBlockStatus: Codable, Equatable {
+    /// App 要求开启。
+    public var enabled: Bool
+    /// 最近一次核对的结论：true 表示规则在生效，false 表示没有生效；
+    /// nil 表示还没法确认（关闭着，或者没有网络做不了自检）。
+    public var active: Bool?
+    /// 没有生效时的原因。
+    public var problem: String?
+    public var checkedAt: Date?
+
+    public init(enabled: Bool, active: Bool? = nil, problem: String? = nil, checkedAt: Date? = nil) {
+        self.enabled = enabled
+        self.active = active
+        self.problem = problem
+        self.checkedAt = checkedAt
+    }
+}
+
 public struct HelperStatus: Codable, Equatable {
     public enum Phase: String, Codable {
         case stopped, starting, running, stopping, crashed
@@ -137,11 +161,13 @@ public struct HelperStatus: Codable, Equatable {
     public var egressInterface: String?
     public var changes: NetworkChangeSummary
     public var lastExit: CoreExit?
+    /// Claude 直连保护。0.4.5 及更早的 helper 不认识它，这时为 nil。
+    public var directBlock: DirectBlockStatus?
 
     public init(
         phase: Phase, corePID: Int32? = nil, startedAt: Date? = nil, controllerPort: Int? = nil,
         controllerSecret: String? = nil, tunInterface: String? = nil, egressInterface: String? = nil,
-        changes: NetworkChangeSummary = .init(), lastExit: CoreExit? = nil
+        changes: NetworkChangeSummary = .init(), lastExit: CoreExit? = nil, directBlock: DirectBlockStatus? = nil
     ) {
         self.phase = phase
         self.corePID = corePID
@@ -152,6 +178,7 @@ public struct HelperStatus: Codable, Equatable {
         self.egressInterface = egressInterface
         self.changes = changes
         self.lastExit = lastExit
+        self.directBlock = directBlock
     }
 }
 

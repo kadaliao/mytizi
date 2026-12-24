@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import MytiziCore
+import MytiziKit
 import SwiftUI
 
 /// 调试用：把各状态的界面渲染成 PNG，不需要屏幕录制权限。正式构建（release）不包含这段代码。
@@ -51,6 +52,23 @@ enum Snapshot {
                 phase: .connected, subscription: subscription, nodes: nodes.map { NodeRow(name: $0.name, type: $0.type, delay: nil) },
                 activeNode: "香港-01", startedAt: Date().addingTimeInterval(-3600),
                 connectivityIssue: "所有线路都连不上：节点服务器可能已经不可用，或者当前网络挡住了代理协议。")),
+            ("10-disconnected-protected", .preview(
+                phase: .disconnected, subscription: subscription, nodes: nodes,
+                directBlock: DirectBlockStatus(enabled: true, active: true))),
+        ]
+    }
+
+    /// 高级设置面板：正常，以及直连保护开着却没有生效。
+    static func sheetScenarios() -> [(String, AppModel)] {
+        [
+            ("11-advanced", .preview(
+                phase: .disconnected, subscription: subscription, nodes: nodes,
+                directBlock: DirectBlockStatus(enabled: true, active: true))),
+            ("12-advanced-block-problem", .preview(
+                phase: .disconnected, subscription: subscription, nodes: nodes,
+                directBlock: DirectBlockStatus(
+                    enabled: true, active: false,
+                    problem: "规则已加载，但自检没有被拦住（自检连接超时）。可能有其他软件替换了系统防火墙的规则。"))),
         ]
     }
 
@@ -58,7 +76,13 @@ enum Snapshot {
 
     /// 在离屏窗口里渲染一个界面状态，返回 2x 位图。
     static func render(_ model: AppModel, dark: Bool) -> NSBitmapImageRep? {
-        let hosting = NSHostingView(rootView: RootView().environmentObject(model))
+        render(RootView().environmentObject(model), size: windowSize, dark: dark)
+    }
+
+    /// size 为 nil 时按内容的自然大小渲染（面板）。
+    static func render(_ view: some View, size: NSSize?, dark: Bool) -> NSBitmapImageRep? {
+        let hosting = NSHostingView(rootView: view.background(Color(nsColor: .windowBackgroundColor)))
+        let windowSize = size ?? hosting.fittingSize
         hosting.frame = NSRect(origin: .zero, size: windowSize)
         let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -87,6 +111,14 @@ enum Snapshot {
         for (name, model) in scenarios() {
             for dark in [false, true] {
                 guard let rep = render(model, dark: dark), let data = png(rep) else { print("渲染失败：\(name)"); continue }
+                let path = "\(directory)/\(name)-\(dark ? "dark" : "light").png"
+                try? data.write(to: URL(fileURLWithPath: path))
+                print("已生成 \(path)")
+            }
+        }
+        for (name, model) in sheetScenarios() {
+            for dark in [false, true] {
+                guard let rep = render(AdvancedSheet().environmentObject(model), size: nil, dark: dark), let data = png(rep) else { print("渲染失败：\(name)"); continue }
                 let path = "\(directory)/\(name)-\(dark ? "dark" : "light").png"
                 try? data.write(to: URL(fileURLWithPath: path))
                 print("已生成 \(path)")

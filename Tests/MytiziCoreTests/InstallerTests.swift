@@ -24,6 +24,19 @@ final class InstallerScriptTests: XCTestCase {
         XCTAssertTrue(uninstall.succeeded, "卸载脚本：status \(uninstall.status) timedOut \(uninstall.timedOut) stderr \(uninstall.stderr)")
     }
 
+    /// 卸载以后不能在系统里留下一条没人管的防火墙规则。
+    func testUninstallRemovesTheDirectBlockRulesAfterStoppingTheHelper() throws {
+        let script = HelperInstaller.uninstallScript()
+        let flush = try XCTUnwrap(script.range(of: "/sbin/pfctl -a '\(DirectBlockSpec.anchor)' -F all"))
+        let bootout = try XCTUnwrap(script.range(of: "launchctl bootout"))
+        XCTAssertTrue(bootout.lowerBound < flush.lowerBound, "先停 helper 再清规则，否则 helper 会把规则加载回来")
+        // 规则文件和开关都在支持目录里，随目录一起删。
+        XCTAssertTrue(SystemPaths.directBlockRules.hasPrefix(SystemPaths.supportDir + "/"))
+        XCTAssertTrue(SystemPaths.directBlockState.hasPrefix(SystemPaths.supportDir + "/"))
+        XCTAssertTrue(script.contains("rm -rf"))
+        XCTAssertFalse(HelperInstaller.installScript(appPath: "/Applications/MyTizi.app", ownerUID: 501).contains("pfctl"), "安装脚本不碰防火墙，规则由 helper 按开关加载")
+    }
+
     func testShellAndAppleScriptQuoting() {
         XCTAssertEqual(HelperInstaller.shellQuote("a b'c"), "'a b'\\''c'")
         XCTAssertEqual(HelperInstaller.appleScriptQuote("say \"hi\" \\ there"), "\"say \\\"hi\\\" \\\\ there\"")

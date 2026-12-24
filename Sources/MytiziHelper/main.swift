@@ -38,7 +38,12 @@ if network.hasPendingState {
     if !failures.isEmpty { log.line("恢复遗留改动时有失败：\(failures)（恢复点已保留，下次启动继续尝试）") }
 }
 
-let server = HelperServer(paths: paths, ownerUID: ownerUID, supervisor: supervisor, log: log)
+// Claude 直连保护：开机后还没有人点连接，规则也要在。按落盘的开关加载，之后定期核对。
+// SIGTERM 时不动它：规则留在内核里，更新组件、helper 重启的间隙照样拦得住。
+let directBlock = DirectBlock(log: { log.line($0) })
+directBlock.startMonitoring()
+
+let server = HelperServer(paths: paths, ownerUID: ownerUID, supervisor: supervisor, directBlock: directBlock, log: log)
 
 // SIGTERM（launchctl bootout / 关机）：先停核心并还原网络，再退出。
 var signalSources: [DispatchSourceSignal] = []

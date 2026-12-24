@@ -29,6 +29,23 @@
 10. 检查更新：「⋯ → 检查更新…」应给出“已是最新版本”或“发现新版本”；断网时应提示失败而不是卡住。自动检查每天最多一次，可在「高级设置」里关闭。
 11. 线路全挂：把订阅换成一个不可达的节点后连接，约 10 秒内主界面应出现“所有线路都连不上”提示；「复制诊断信息」应把结论写成“节点服务器连不上（直连正常）”，而不是泛化的“所有线路测速都失败”。
 
+12. Claude 直连保护（需要 sudo；先确认「⋯ → 高级设置 → Claude 直连保护」是开着的，并且已经连接过一次）：
+    ```sh
+    sudo pfctl -a 'com.apple/291.MyTizi.Claude' -s rules      # 一条 pass out quick on { utun… }，一条 block return out quick
+    sudo pfctl -s info | head -1                       # Status: Enabled
+    cat "/Library/Application Support/MyTizi/direct-block.json"   # {"enabled":true}
+    grep 直连保护 /Library/Logs/MyTizi/helper.log | tail -5        # 最后一条是「直连保护：生效」
+    ```
+    - **连着**：`curl -sS -m 10 https://claude.ai/cdn-cgi/trace | grep -E '^(ip|loc)='` 应返回代理出口的 IP；Claude 桌面端、Claude Code 正常。
+    - **断开**：主界面副标题多一行「未连接时 Claude 已被拦住，不会直连」；`curl -sS -m 10 https://claude.ai/cdn-cgi/trace` 应**立刻**失败（`Connection refused` 或 `Couldn't connect to server`，不是等 10 秒超时）；`curl -sS -m 10 -o /dev/null -w '%{http_code}\n' https://www.apple.com` 仍是 200（别的流量不受影响）。
+    - **崩溃**：连接后 `sudo pkill -9 mihomo`，网络恢复后 `curl https://claude.ai/cdn-cgi/trace` 仍然立刻失败。
+    - **重启电脑**：登录后**不打开 MyTizi**，一分钟内重复上面的四条检查命令，规则应该已经在；`curl https://claude.ai/…` 立刻失败。
+    - **被别人清掉后自己补回**：`sudo pfctl -a 'com.apple/291.MyTizi.Claude' -F all`，等一分钟，规则应重新出现，`helper.log` 多一行「直连保护：已加载防火墙规则」。
+    - **关闭开关**：高级设置里关掉，`sudo pfctl -a 'com.apple/291.MyTizi.Claude' -s rules` 应为空，`direct-block.pf` 不存在；断开状态下 `curl https://claude.ai/cdn-cgi/trace` 能连上（返回本机 IP，测完记得把开关打开）。
+    - **诊断**：「复制诊断信息」的「当前状态」里有一行「Claude 直连保护：开启；后台组件核对：生效；…本次自检：…被拦住」，没有相关的自动结论；关掉开关后出现一条「Claude 直连保护已关闭」的提示。
+    - **卸载**：开着保护卸载后台组件，`sudo pfctl -a 'com.apple/291.MyTizi.Claude' -s rules` 应为空。
+    - **从旧版升级**：装着 0.4.5 的后台组件时打开新版 App，诊断里应有「后台组件是旧版，Claude 直连保护还没有生效」；重新连接一次（会弹一次授权）后规则出现。
+
 ## Windows
 
 CI 的端到端测试已经覆盖安装、连接、分流、崩溃恢复和卸载（见 `windows/README.md`）。下面是虚拟机测不到、需要在家用电脑上过一遍的部分。PowerShell 命令不需要管理员。

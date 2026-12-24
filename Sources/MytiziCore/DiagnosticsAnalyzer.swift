@@ -45,6 +45,8 @@ public struct DiagnosticsInput {
     public var coreVersion: String?
     public var facts = SystemFacts()
     public var selfTest: [SelfTestResult] = []
+    /// 生成报告时现做的 Claude 直连保护自检；没开保护时不做，为 nil。
+    public var directBlockProbe: DirectBlockProbe.Outcome?
     public var nodes: [NodeDelay] = []
     public var customRulesError: String?
     public var customRuleCount = 0
@@ -67,6 +69,7 @@ public enum DiagnosticsAnalyzer {
         result += helperFindings(input)
         result += subscriptionFindings(input)
         result += coreStateFindings(input)
+        result += directBlockFindings(input)
         result += input.isRunning ? runningFindings(input) : notRunningFindings(input)
         result += conflictFindings(input)
         result += selfTestFindings(input)
@@ -147,6 +150,49 @@ public enum DiagnosticsAnalyzer {
             severity: .problem, title: "核心意外退出",
             detail: "退出码 \(exit?.code ?? -1)\(exit?.bySignal == true ? "（被信号终止）" : "")，"
                 + "时间 \(exit.map { Self.format($0.at) } ?? "?")。网络设置已由后台组件还原。详见核心日志末尾。")]
+    }
+
+    // MARK: 3.5 Claude 直连保护
+
+    /// 保护是否真的拦得住：以这次现做的自检为准，做不了（没有网络）时用后台组件最近一次核对的结论。
+    static func directBlockEffective(_ input: DiagnosticsInput) -> Bool? {
+        switch input.directBlockProbe {
+        case .blocked: return true
+        case .notBlocked: return false
+        case .offline, nil: return input.helperStatus?.directBlock?.active
+        }
+    }
+
+    static func directBlockFindings(_ input: DiagnosticsInput) -> [Finding] {
+        guard input.settings.blockClaudeDirect else {
+            return [Finding(
+                severity: .info, title: "Claude 直连保护已关闭",
+                detail: "没有连接时（开机后还没连接、手动断开、核心崩溃），Claude 客户端会从本机 IP 直连 Anthropic。"
+                    + "大陆 IP 直连只会得到 403，账号还可能因地区被封。可在「高级设置」里打开。")]
+        }
+        // 后台组件没装或连不上时，前面已经有结论了，不重复报。
+        guard input.installState != .notInstalled, let status = input.helperStatus else { return [] }
+        guard let block = status.directBlock else {
+            return [Finding(
+                severity: .warning, title: "后台组件是旧版，Claude 直连保护还没有生效",
+                detail: "重新连接一次会更新后台组件（需要一次管理员授权），之后保护自动开启。")]
+        }
+        guard block.enabled else {
+            return [Finding(
+                severity: .warning, title: "Claude 直连保护还没有同步到后台组件",
+                detail: "设置里是开启，后台组件里是关闭。App 运行时每半分钟自动重试一次；一直如此请看后台组件日志。")]
+        }
+        guard directBlockEffective(input) == false else { return [] }
+        var reason = block.problem ?? ""
+        if case let .notBlocked(probe)? = input.directBlockProbe, block.active != false {
+            reason = "后台组件上次核对时正常，但这次自检没有被拦住（\(probe)）。"
+        }
+        return [Finding(
+            severity: .problem, title: "Claude 直连保护没有生效",
+            detail: reason + " 没有连接时 Claude 会从本机 IP 直连。依次检查："
+                + "`sudo pfctl -a '\(DirectBlockSpec.anchor)' -s rules`（应有 block return）、"
+                + "`sudo pfctl -s info | head -1`（应为 Status: Enabled）、"
+                + "`sudo pfctl -s rules`（应有 anchor \"com.apple/*\"，没有就是别的软件替换了系统防火墙的规则）。")]
     }
 
     // MARK: 4. 连接中

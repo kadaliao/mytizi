@@ -217,7 +217,10 @@ final class AnalyzerTests: XCTestCase {
         input.settings.subscription = SubscriptionRecord(
             url: "https://sub.example.com/x?token=abcdef123456", name: "公司", addedAt: input.now, updatedAt: input.now,
             nodes: [ProbedNode(name: "HK", type: "Shadowsocks")])
-        input.helperStatus = HelperStatus(phase: .running, corePID: 99, startedAt: input.now, controllerPort: 19097, controllerSecret: "s", tunInterface: "utun7", egressInterface: "en0")
+        input.helperStatus = HelperStatus(
+            phase: .running, corePID: 99, startedAt: input.now, controllerPort: 19097, controllerSecret: "s", tunInterface: "utun7", egressInterface: "en0",
+            directBlock: DirectBlockStatus(enabled: true, active: true, checkedAt: input.now))
+        input.directBlockProbe = .blocked
         var facts = SystemFacts()
         facts.tunInterfaces = [TunInterface(name: "utun7", addresses: [AppInfo.tunGateway])]
         facts.dnsResolvers = [DNSResolver(index: 1, nameservers: [AppInfo.tunDNS], domain: nil, port: nil, scoped: false)]
@@ -305,7 +308,7 @@ final class AnalyzerTests: XCTestCase {
 
     func testStrandedDNSAfterDisconnectIsFlaggedWithTheFixCommand() {
         var input = healthyInput()
-        input.helperStatus = HelperStatus(phase: .stopped)
+        input.helperStatus = HelperStatus(phase: .stopped, directBlock: DirectBlockStatus(enabled: true, active: true))
         input.facts.services = [ServiceNetworkInfo(name: "Wi-Fi", device: "en1", dnsServers: [AppInfo.tunDNS], dnsAutomatic: false, ipv6: "Off")]
         let finding = DiagnosticsAnalyzer.findings(input).first
         XCTAssertEqual(finding?.severity, .problem)
@@ -336,7 +339,9 @@ final class AnalyzerTests: XCTestCase {
         var input = healthyInput()
         input.nodes = [NodeDelay(name: "a", type: "Http", delay: nil), NodeDelay(name: "b", type: "Http", delay: nil)]
         XCTAssertTrue(DiagnosticsAnalyzer.findings(input).map(\.title).contains("所有线路测速都失败"))
-        input.helperStatus = HelperStatus(phase: .crashed, lastExit: CoreExit(at: input.now, code: 9, bySignal: true, expected: false))
+        input.helperStatus = HelperStatus(
+            phase: .crashed, lastExit: CoreExit(at: input.now, code: 9, bySignal: true, expected: false),
+            directBlock: DirectBlockStatus(enabled: true, active: true))
         XCTAssertTrue(DiagnosticsAnalyzer.findings(input).map(\.title).contains("核心意外退出"))
     }
 
@@ -399,6 +404,80 @@ final class AnalyzerTests: XCTestCase {
         XCTAssertEqual(DiagnosticsAnalyzer.findings(input).map(\.title), ["后台组件没有安装"], "没装时 socket 本来就不存在，不重复报")
     }
 
+    // MARK: Claude 直连保护
+
+    private func blockTitles(_ input: DiagnosticsInput) -> [String] {
+        DiagnosticsAnalyzer.directBlockFindings(input).map(\.title)
+    }
+
+    func testDirectBlockSwitchedOffIsMentionedOnce() {
+        var input = healthyInput()
+        input.settings.blockClaudeDirect = false
+        input.directBlockProbe = nil
+        let findings = DiagnosticsAnalyzer.findings(input)
+        XCTAssertEqual(findings.map(\.title), ["Claude 直连保护已关闭"])
+        XCTAssertEqual(findings.first?.severity, .info, "用户自己关的，说明后果即可，不算问题")
+    }
+
+    func testOldHelperWithoutDirectBlockIsAWarning() {
+        var input = healthyInput()
+        input.helperStatus?.directBlock = nil
+        input.directBlockProbe = nil
+        let finding = DiagnosticsAnalyzer.directBlockFindings(input).first
+        XCTAssertEqual(finding?.title, "后台组件是旧版，Claude 直连保护还没有生效")
+        XCTAssertEqual(finding?.severity, .warning)
+    }
+
+    func testDirectBlockNotYetSyncedIsAWarning() {
+        var input = healthyInput()
+        input.helperStatus?.directBlock = DirectBlockStatus(enabled: false)
+        input.directBlockProbe = nil
+        XCTAssertEqual(blockTitles(input), ["Claude 直连保护还没有同步到后台组件"])
+    }
+
+    func testIneffectiveDirectBlockIsAProblemWithTheCommandsToCheck() {
+        var input = healthyInput()
+        input.helperStatus?.directBlock = DirectBlockStatus(enabled: true, active: false, problem: "加载防火墙规则失败：pfctl: Operation not permitted")
+        input.directBlockProbe = .notBlocked("自检连接超时")
+        let finding = DiagnosticsAnalyzer.directBlockFindings(input).first
+        XCTAssertEqual(finding?.title, "Claude 直连保护没有生效")
+        XCTAssertEqual(finding?.severity, .problem)
+        XCTAssertTrue(finding?.detail.contains("加载防火墙规则失败") == true, "带上后台组件给的原因")
+        XCTAssertTrue(finding?.detail.contains("pfctl -a '\(DirectBlockSpec.anchor)' -s rules") == true)
+    }
+
+    func testFreshProbeOverridesAStaleHelperVerdict() {
+        // 后台组件一分钟核对一次；这一分钟里别的软件换掉了防火墙规则，以现做的自检为准。
+        var input = healthyInput()
+        input.directBlockProbe = .notBlocked("可以连通")
+        let finding = DiagnosticsAnalyzer.directBlockFindings(input).first
+        XCTAssertEqual(finding?.title, "Claude 直连保护没有生效")
+        XCTAssertTrue(finding?.detail.contains("这次自检没有被拦住（可以连通）") == true)
+
+        // 反过来：后台组件上次说没生效，这次自检拦住了，就不报。
+        input.helperStatus?.directBlock = DirectBlockStatus(enabled: true, active: false, problem: "旧结论")
+        input.directBlockProbe = .blocked
+        XCTAssertEqual(blockTitles(input), [])
+    }
+
+    func testOfflineProbeFallsBackToTheHelperVerdict() {
+        var input = healthyInput()
+        input.directBlockProbe = .offline
+        XCTAssertEqual(blockTitles(input), [], "没有网络测不了，后台组件上次说生效就不报")
+        input.helperStatus?.directBlock = DirectBlockStatus(enabled: true, active: nil)
+        XCTAssertEqual(blockTitles(input), [], "两边都没有结论时不下结论")
+        input.helperStatus?.directBlock = DirectBlockStatus(enabled: true, active: false, problem: "打开系统防火墙失败：x")
+        XCTAssertEqual(blockTitles(input), ["Claude 直连保护没有生效"])
+    }
+
+    func testDirectBlockIsNotReportedOnTopOfAMissingHelper() {
+        var input = healthyInput()
+        input.installState = .upToDate
+        input.helperStatus = nil
+        input.directBlockProbe = nil
+        XCTAssertEqual(blockTitles(input), [], "连不上后台组件已经是一条结论了")
+    }
+
     func testInstalledButUnreachableHelperIsAProblem() {
         var input = healthyInput()
         input.installState = .upToDate
@@ -442,6 +521,35 @@ final class ReportTests: XCTestCase {
         XCTAssertFalse(summary.contains("secret-site.example"), "摘要版不含连接日志里的域名")
         XCTAssertTrue(full.contains("secret-site.example"), "完整版包含最近连接")
         XCTAssertTrue(full.contains("完整版"))
+    }
+
+    func testReportDescribesTheDirectBlock() {
+        var input = DiagnosticsInput()
+        input.userPaths = UserPaths(home: URL(fileURLWithPath: NSHomeDirectory()))
+        func render() -> String { DiagnosticsReport.render(input, redactor: Redactor(), includeFullLogs: false) }
+
+        input.installState = .upToDate
+        input.helperStatus = HelperStatus(phase: .stopped, directBlock: DirectBlockStatus(enabled: true, active: true, checkedAt: Date()))
+        input.directBlockProbe = .blocked
+        var report = render()
+        XCTAssertTrue(report.contains("- Claude 直连保护：开启；后台组件核对：生效"), "状态里要有一行")
+        XCTAssertTrue(report.contains("本次自检：从物理网卡发往 \(DirectBlockSpec.selfTestAddress) 的连接被拦住"))
+        XCTAssertTrue(report.contains(DirectBlockSpec.anchor), "给 AI 的说明里要有锚点名")
+        XCTAssertTrue(report.contains(SystemPaths.directBlockRules))
+        XCTAssertTrue(report.contains("没连接时 Claude 打不开"), "要说明这是预期行为")
+
+        input.helperStatus = HelperStatus(phase: .stopped)
+        input.directBlockProbe = nil
+        XCTAssertTrue(render().contains("- Claude 直连保护：开启，但后台组件是旧版，还没有生效"))
+
+        input.helperStatus = nil
+        XCTAssertTrue(render().contains("- Claude 直连保护：开启，但后台组件没有运行"))
+        input.installState = .notInstalled
+        XCTAssertTrue(render().contains("- Claude 直连保护：开启，但后台组件还没有安装，第一次连接后生效"))
+
+        input.settings.blockClaudeDirect = false
+        report = render()
+        XCTAssertTrue(report.contains("- Claude 直连保护：关闭"))
     }
 
     func testReportRendersWithEmptyInput() {

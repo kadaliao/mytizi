@@ -54,6 +54,11 @@ public struct HelperClient {
         _ = try await send(HelperRequest(method: .updateFiles, files: files))
     }
 
+    /// 打开或关闭 Claude 直连保护。加载规则后还要自检，没生效时最多等一两秒。
+    public func setDirectBlock(_ enabled: Bool) async throws -> HelperStatus {
+        try await statusOf(HelperRequest(method: .setDirectBlock, directBlock: enabled), timeout: 30)
+    }
+
     private func statusOf(_ request: HelperRequest, timeout: TimeInterval = 5) async throws -> HelperStatus {
         let response = try await send(request, timeout: timeout)
         guard let status = response.status else { throw HelperClientError.transport("响应缺少 status") }

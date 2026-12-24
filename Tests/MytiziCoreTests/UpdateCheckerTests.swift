@@ -40,8 +40,17 @@ final class AppVersionTests: XCTestCase {
         XCTAssertFalse(settings.takeOverDNS)
         XCTAssertTrue(settings.autoConnectOnLaunch)
         XCTAssertTrue(settings.autoCheckUpdates, "旧版本没有这个字段，默认开启")
+        XCTAssertTrue(settings.blockClaudeDirect, "升级上来的用户默认得到直连保护")
         XCTAssertNil(settings.lastUpdateCheck)
         XCTAssertNil(settings.skippedUpdateVersion)
+    }
+
+    func testDirectBlockSwitchSurvivesARoundTrip() throws {
+        XCTAssertTrue(AppSettings().blockClaudeDirect, "新装默认开启")
+        var settings = AppSettings()
+        settings.blockClaudeDirect = false
+        let saved = try SettingsStore.encoder.encode(settings)
+        XCTAssertFalse(try SettingsStore.decoder.decode(AppSettings.self, from: saved).blockClaudeDirect, "用户关掉以后不能被默认值顶回去")
     }
 }
 

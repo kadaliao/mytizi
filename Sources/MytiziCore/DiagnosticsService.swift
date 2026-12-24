@@ -46,6 +46,11 @@ public struct DiagnosticsService {
         }
         input.installedManifest = HelperInstaller.installedManifest()
         input.installState = await installer.state()
+        // 现做一次直连保护的自检（不需要 root，不碰 Anthropic 的地址）；没生效时要等满超时，所以只在开着时做。
+        if input.settings.blockClaudeDirect, input.helperStatus?.directBlock?.enabled == true {
+            let egress = RoutingTable.physicalEgress(in: input.facts.defaultRoutes)
+            input.directBlockProbe = await Task.detached { DirectBlockProbe.run(interface: egress) }.value
+        }
 
         input.appLog = RotatingLog.tail(ofFileAt: paths.appLog.path, lines: 200)
         input.helperLog = RotatingLog.tail(ofFileAt: SystemPaths.helperLog, lines: 200)

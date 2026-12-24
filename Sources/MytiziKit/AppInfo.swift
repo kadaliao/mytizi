@@ -27,6 +27,10 @@ public enum SystemPaths {
     public static let componentsManifest = supportDir + "/components.json"
     /// 修改网络设置之前写入的恢复点；存在即表示"可能有未恢复的改动"。
     public static let networkState = supportDir + "/network-state.json"
+    /// Claude 直连保护的开关。helper 开机启动时据此决定要不要加载防火墙规则。
+    public static let directBlockState = supportDir + "/direct-block.json"
+    /// Claude 直连保护的 pf 规则文件，内容见 DirectBlockSpec.rules()。
+    public static let directBlockRules = supportDir + "/direct-block.pf"
 
     public static let helperBinary = "/Library/PrivilegedHelperTools/" + AppInfo.helperLabel
     public static let daemonPlist = "/Library/LaunchDaemons/" + AppInfo.helperLabel + ".plist"

@@ -62,6 +62,7 @@ final class AppModel: ObservableObject {
     private var statusFailures = 0
     private var lastConnectivityCheck = Date.distantPast
     private var isCheckingConnectivity = false
+    private var lastDirectBlockSync = Date.distantPast
 
     init(paths: UserPaths = UserPaths()) {
         self.paths = paths
@@ -148,6 +149,7 @@ final class AppModel: ObservableObject {
         statusFailures = 0
         helperStatus = status
         guard !isBusy else { return }
+        await syncDirectBlock(status)
 
         switch status.phase {
         case .running:
@@ -279,6 +281,9 @@ final class AppModel: ObservableObject {
                 try await installer.install()
                 installState = .upToDate
             }
+            // 第一次连接（或刚更新完组件）时，直连保护要赶在核心启动之前到位。
+            lastDirectBlockSync = .distantPast
+            await syncDirectBlock(try? await helper.status())
 
             phase = .connecting("正在生成配置…")
             let secret = (0..<2).map { _ in UUID().uuidString.replacingOccurrences(of: "-", with: "") }.joined()
@@ -356,6 +361,40 @@ final class AppModel: ObservableObject {
         change(&next)
         try? store.save(next)
         settings = next
+    }
+
+    /// 把“Claude 直连保护”的开关同步给后台组件：开关在用户的设置里，规则由 root 的后台组件加载并记住。
+    /// 0.4.5 及更早的后台组件状态里没有这一项，也不认识这个请求，等组件更新后再同步。
+    private func syncDirectBlock(_ status: HelperStatus?) async {
+        guard let reported = status?.directBlock, reported.enabled != settings.blockClaudeDirect,
+              Date().timeIntervalSince(lastDirectBlockSync) > 30 else { return }
+        lastDirectBlockSync = Date()
+        await applyDirectBlock(settings.blockClaudeDirect, notify: false)
+    }
+
+    /// 高级设置里的开关：立即生效，不需要重新连接。后台组件还没装（或是旧版）时先记下，装好后自动同步。
+    func setBlockClaudeDirect(_ enabled: Bool) async {
+        update { $0.blockClaudeDirect = enabled }
+        guard let status = try? await helper.status(), status.directBlock != nil else {
+            if enabled { showNotice("已记下，下次连接时开始保护") }
+            return
+        }
+        lastDirectBlockSync = Date()
+        await applyDirectBlock(enabled, notify: true)
+    }
+
+    private func applyDirectBlock(_ enabled: Bool, notify: Bool) async {
+        do {
+            let updated = try await helper.setDirectBlock(enabled)
+            helperStatus = updated
+            let problem = updated.directBlock?.problem
+            log("Claude 直连保护已\(enabled ? "开启" : "关闭")" + (problem.map { "，但有问题：\($0)" } ?? ""),
+                level: problem == nil ? .info : .error)
+            if notify, let problem { showNotice("Claude 直连保护：\(problem)", seconds: 8) }
+        } catch {
+            log("设置 Claude 直连保护失败：\(error)", level: .error)
+            if notify { showNotice("设置 Claude 直连保护失败：\(Self.message(for: error))", seconds: 6) }
+        }
     }
 
     func uninstallComponents() async {
@@ -699,7 +738,8 @@ extension AppModel {
     static func preview(
         phase: Phase, subscription: SubscriptionRecord? = nil, nodes: [NodeRow] = [], selection: String = AppModel.autoSelection,
         activeNode: String? = nil, errorMessage: String? = nil, addError: String? = nil, notice: String? = nil,
-        startedAt: Date? = nil, availableUpdate: UpdateInfo? = nil, connectivityIssue: String? = nil
+        startedAt: Date? = nil, availableUpdate: UpdateInfo? = nil, connectivityIssue: String? = nil,
+        directBlock: DirectBlockStatus? = nil
     ) -> AppModel {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("mytizi-preview-\(UUID().uuidString)")
         let model = AppModel(paths: UserPaths(home: home))
@@ -714,7 +754,9 @@ extension AppModel {
         model.notice = notice
         model.availableUpdate = availableUpdate
         model.connectivityIssue = connectivityIssue
-        if let startedAt { model.helperStatus = HelperStatus(phase: .running, startedAt: startedAt) }
+        if startedAt != nil || directBlock != nil {
+            model.helperStatus = HelperStatus(phase: startedAt == nil ? .stopped : .running, startedAt: startedAt, directBlock: directBlock)
+        }
         return model
     }
 }

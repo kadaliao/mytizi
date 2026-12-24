@@ -211,6 +211,8 @@ public struct HelperInstaller {
         """
         set -u
         /bin/launchctl bootout system/\(AppInfo.helperLabel) 2>/dev/null || true
+        # Claude 直连保护的规则在内核里，helper 退出后还在；helper 已经停了，不会再把它加载回来。
+        /sbin/pfctl -a \(shellQuote(DirectBlockSpec.anchor)) -F all 2>/dev/null || true
         /bin/rm -f \(shellQuote(SystemPaths.daemonPlist)) \(shellQuote(SystemPaths.helperBinary)) \(shellQuote(SystemPaths.socket))
         /bin/rm -rf \(shellQuote(SystemPaths.supportDir))
         exit 0

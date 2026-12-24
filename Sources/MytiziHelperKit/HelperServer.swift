@@ -9,13 +9,18 @@ public final class HelperServer {
     private let paths: HelperPaths
     private let ownerUID: uid_t
     private let supervisor: CoreSupervisor
+    /// Claude 直连保护。nil 时（测试里不关心它）status 不带这一项，setDirectBlock 报不支持。
+    private let directBlock: DirectBlock?
     private let log: RotatingLog
     private var listener: Int32 = -1
 
-    public init(paths: HelperPaths, ownerUID: uid_t, supervisor: CoreSupervisor, log: RotatingLog) {
+    public init(
+        paths: HelperPaths, ownerUID: uid_t, supervisor: CoreSupervisor, directBlock: DirectBlock? = nil, log: RotatingLog
+    ) {
         self.paths = paths
         self.ownerUID = ownerUID
         self.supervisor = supervisor
+        self.directBlock = directBlock
         self.log = log
     }
 
@@ -71,6 +76,13 @@ public final class HelperServer {
     }
 
     public func handle(_ request: HelperRequest) -> HelperResponse {
+        var response = dispatch(request)
+        // 每个带状态的回复都附上直连保护的现状，App 不用为它多问一次。
+        if let directBlock, response.status != nil { response.status?.directBlock = directBlock.status() }
+        return response
+    }
+
+    private func dispatch(_ request: HelperRequest) -> HelperResponse {
         switch request.method {
         case .hello:
             return HelperResponse(ok: true, hello: HelloInfo(
@@ -87,6 +99,16 @@ public final class HelperServer {
             return supervisor.stop()
         case .updateFiles:
             return supervisor.updateFiles(request.files ?? [])
+        case .setDirectBlock:
+            guard let enabled = request.directBlock else { return .failure("bad-request", "缺少 directBlock 参数") }
+            guard let directBlock else { return .failure("unsupported", "这个后台组件不支持直连保护。") }
+            do {
+                try directBlock.setEnabled(enabled)
+            } catch {
+                log.line("保存直连保护开关失败：\(error)")
+                return .failure("write-failed", "保存直连保护的设置失败：\(error.localizedDescription)")
+            }
+            return HelperResponse(ok: true, status: supervisor.status())
         }
     }
 }

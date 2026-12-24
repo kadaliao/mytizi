@@ -64,6 +64,9 @@ public struct AppSettings: Codable, Equatable {
     public var takeOverDNS: Bool
     public var healthCheckURL: String
     public var autoConnectOnLaunch: Bool
+    /// Claude 直连保护：用系统防火墙拦掉不经隧道发往 Anthropic 的连接，没连接时也生效。
+    /// 默认开启：从大陆 IP 直连只会得到 403，还会让账号因地区被封。
+    public var blockClaudeDirect: Bool
     /// 每天自动检测一次新版本（只检测，不自动替换 App）。
     public var autoCheckUpdates: Bool
     public var lastUpdateCheck: Date?
@@ -73,6 +76,7 @@ public struct AppSettings: Codable, Equatable {
     public init(
         subscription: SubscriptionRecord? = nil, disableIPv6: Bool = true, takeOverDNS: Bool = true,
         healthCheckURL: String = ConfigBuilder.defaultHealthCheckURL, autoConnectOnLaunch: Bool = false,
+        blockClaudeDirect: Bool = true,
         autoCheckUpdates: Bool = true, lastUpdateCheck: Date? = nil, skippedUpdateVersion: String? = nil
     ) {
         self.subscription = subscription
@@ -80,6 +84,7 @@ public struct AppSettings: Codable, Equatable {
         self.takeOverDNS = takeOverDNS
         self.healthCheckURL = healthCheckURL
         self.autoConnectOnLaunch = autoConnectOnLaunch
+        self.blockClaudeDirect = blockClaudeDirect
         self.autoCheckUpdates = autoCheckUpdates
         self.lastUpdateCheck = lastUpdateCheck
         self.skippedUpdateVersion = skippedUpdateVersion
@@ -94,6 +99,7 @@ public struct AppSettings: Codable, Equatable {
         let savedURL = try container.decodeIfPresent(String.self, forKey: .healthCheckURL)
         healthCheckURL = savedURL.flatMap { $0 == ConfigBuilder.legacyHealthCheckURL ? nil : $0 } ?? ConfigBuilder.defaultHealthCheckURL
         autoConnectOnLaunch = try container.decodeIfPresent(Bool.self, forKey: .autoConnectOnLaunch) ?? false
+        blockClaudeDirect = try container.decodeIfPresent(Bool.self, forKey: .blockClaudeDirect) ?? true
         autoCheckUpdates = try container.decodeIfPresent(Bool.self, forKey: .autoCheckUpdates) ?? true
         lastUpdateCheck = try container.decodeIfPresent(Date.self, forKey: .lastUpdateCheck)
         skippedUpdateVersion = try container.decodeIfPresent(String.self, forKey: .skippedUpdateVersion)
