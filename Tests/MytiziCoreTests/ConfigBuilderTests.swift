@@ -262,6 +262,23 @@ final class ConfigBuilderTests: XCTestCase {
         XCTAssertTrue(text.contains("route-exclude-address:\n    - \"100.64.0.0/10\""), "Tailscale 的地址段在路由层就不进 TUN")
     }
 
+    func testDomesticDNSIsNotRacedWithTheFallback() {
+        let text = ConfigBuilder.build(options()).render()
+        XCTAssertTrue(text.contains("""
+
+          nameserver:
+            - "119.29.29.29"
+          fallback:
+            - "223.5.5.5"
+          fallback-filter:
+            geoip: false
+
+        """), "核心对 nameserver 是谁先答用谁，备用只能放在 fallback：\n\(text)")
+        for key in ["default-nameserver", "proxy-server-nameserver"] {
+            XCTAssertTrue(text.contains("  \(key):\n    - \"119.29.29.29\"\n    - \"223.5.5.5\"\n"), "\(key) 没有 fallback，两个都要")
+        }
+    }
+
     func testEgressInterfaceIsPinnedOnlyWhenKnown() {
         let auto = ConfigBuilder.build(options()).render()
         XCTAssertFalse(auto.contains("interface-name"), "没拿到路由表时交给核心自动检测")

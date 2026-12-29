@@ -156,6 +156,8 @@ public enum ConfigBuilder {
     }
 
     static func dns(_ options: ConfigOptions) -> YAML {
+        // 这两项没有 fallback 可用，同时问两个：节点域名解析不出来，整个代理都连不上。
+        let bootstrap = RuleCatalog.domesticDNS + RuleCatalog.domesticFallbackDNS
         var pairs: [(String, YAML)] = [
             ("enable", true),
             ("ipv6", false),
@@ -163,9 +165,12 @@ public enum ConfigBuilder {
             ("enhanced-mode", "fake-ip"),
             ("fake-ip-range", "198.18.0.1/16"),
             ("fake-ip-filter", .strings(RuleCatalog.fakeIPFilter)),
-            ("default-nameserver", .strings(RuleCatalog.domesticDNS)),
+            ("default-nameserver", .strings(bootstrap)),
             ("nameserver", .strings(RuleCatalog.domesticDNS)),
-            ("proxy-server-nameserver", .strings(RuleCatalog.domesticDNS)),
+            ("fallback", .strings(RuleCatalog.domesticFallbackDNS)),
+            // geoip 默认开着：解析结果不是中国 IP 就改用 fallback 的，备用就成了境外域名的主 DNS。
+            ("fallback-filter", .map([("geoip", false)])),
+            ("proxy-server-nameserver", .strings(bootstrap)),
         ]
         let local = options.localDNS.filter { !$0.hasPrefix("198.18.") && $0 != "127.0.0.1" }
         if !local.isEmpty {

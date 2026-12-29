@@ -122,6 +122,7 @@ func TestCatalogMatchesMacOS(t *testing.T) {
 		{"fakeIPFilter", FakeIPFilter},
 		{"snifferSkip", SnifferSkip},
 		{"domesticDNS", DomesticDNS},
+		{"domesticFallbackDNS", DomesticFallbackDNS},
 		{"linkedinDomains", LinkedinDomains},
 	}
 	for _, c := range cases {

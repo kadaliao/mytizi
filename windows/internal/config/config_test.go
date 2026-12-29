@@ -211,6 +211,19 @@ func TestDNSPolicy(t *testing.T) {
 	}
 }
 
+func TestDomesticDNSIsNotRacedWithTheFallback(t *testing.T) {
+	text := y.Render(Build(Options{}))
+	want := "\n  nameserver:\n    - \"119.29.29.29\"\n  fallback:\n    - \"223.5.5.5\"\n  fallback-filter:\n    geoip: false\n"
+	if !strings.Contains(text, want) {
+		t.Errorf("核心对 nameserver 是谁先答用谁，备用只能放在 fallback：\n%s", text)
+	}
+	for _, key := range []string{"default-nameserver", "proxy-server-nameserver"} {
+		if !strings.Contains(text, "  "+key+":\n    - \"119.29.29.29\"\n    - \"223.5.5.5\"\n") {
+			t.Errorf("%s 没有 fallback，两个都要", key)
+		}
+	}
+}
+
 func TestCustomRules(t *testing.T) {
 	rules, err := ParseCustomRules("\ufeff# 注释\r\ndomain-suffix, example.com , 代理 # 行尾说明\r\nIP-CIDR,10.1.0.0/16,DIRECT,no-resolve\r\nPROCESS-NAME,WeChat.exe,直连\r\n")
 	if err != nil {

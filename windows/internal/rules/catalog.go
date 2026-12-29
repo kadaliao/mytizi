@@ -140,7 +140,12 @@ var SnifferSkip = []string{
 }
 
 // DomesticDNS 是国内 DNS，仅用于 DIRECT 流量与 GEOIP 兜底的解析。
-var DomesticDNS = []string{"223.5.5.5", "119.29.29.29"}
+// 只放一个：核心会同时问列表里的每一个、谁先答用谁。有的网络里 223.5.5.5 答得更快，
+// 给的 CDN 节点却连不上（飞书、京东、苹果的直连全部超时），和它并列就会拿到坏地址。
+var DomesticDNS = []string{"119.29.29.29"}
+
+// DomesticFallbackDNS 是备用的国内 DNS，只在 DomesticDNS 没有给出地址时才用它的结果。
+var DomesticFallbackDNS = []string{"223.5.5.5"}
 
 // WindowsDirect 是 Windows 独有的直连域名（macOS 版没有）：
 // 系统的联网检测（NCSI）测的是"本地网络能不能上网"，走代理的话节点一挂，

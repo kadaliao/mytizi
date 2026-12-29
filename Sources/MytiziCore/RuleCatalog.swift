@@ -171,5 +171,11 @@ public enum RuleCatalog {
 
     /// 国内 DNS，仅用于 DIRECT 流量与 GEOIP 兜底的解析。明文 UDP 在绝大多数网络都可用，
     /// 不依赖 DoH 证书与时间，是"小白网络环境"下最稳的选择。
-    public static let domesticDNS: [String] = ["223.5.5.5", "119.29.29.29"]
+    ///
+    /// 只放一个：核心会同时问列表里的每一个、谁先答用谁。有的网络里 223.5.5.5 答得更快，
+    /// 给的 CDN 节点却连不上（飞书、京东、苹果的直连全部超时），和它并列就会拿到坏地址。
+    public static let domesticDNS: [String] = ["119.29.29.29"]
+
+    /// 备用的国内 DNS，只在 `domesticDNS` 没有给出地址时才用它的结果。
+    public static let domesticFallbackDNS: [String] = ["223.5.5.5"]
 }

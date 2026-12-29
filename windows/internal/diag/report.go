@@ -327,7 +327,8 @@ func rulesSection(in Input) []string {
 		fmt.Sprintf("- 共 %d 条内置规则（国内平台直连域名 %d 个，海外固定代理域名 %d 个），另有自定义规则 %d 条。",
 			len(all), len(rules.DirectDomains()), len(rules.ProxyDomains()), in.CustomRuleCount),
 		fmt.Sprintf("- 最近一次生成的配置（已脱敏）：`%s`", in.userPaths().LastConfigRedacted()),
-		fmt.Sprintf("- 兜底：`GEOIP,CN → DIRECT`，其余 `MATCH → PROXY`；DNS 为 fake-ip，国内 DNS %s。", strings.Join(rules.DomesticDNS, " / ")),
+		fmt.Sprintf("- 兜底：`GEOIP,CN → DIRECT`，其余 `MATCH → PROXY`；DNS 为 fake-ip，国内 DNS %s，备用 %s。",
+			strings.Join(rules.DomesticDNS, " / "), strings.Join(rules.DomesticFallbackDNS, " / ")),
 		"",
 	}
 }

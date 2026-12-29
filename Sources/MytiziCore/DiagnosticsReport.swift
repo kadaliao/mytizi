@@ -215,7 +215,7 @@ public enum DiagnosticsReport {
         return [
             "- 共 \(rules.count) 条内置规则（国内平台直连域名 \(RuleCatalog.directDomains.count) 个，海外固定代理域名 \(RuleCatalog.proxyDomains.count) 个），另有自定义规则 \(input.customRuleCount) 条。",
             "- 最近一次生成的配置（已脱敏）：`\(input.userPaths.lastConfigRedacted.path)`",
-            "- 兜底：`GEOIP,CN → DIRECT`，其余 `MATCH → PROXY`；DNS 为 fake-ip，国内 DNS \(RuleCatalog.domesticDNS.joined(separator: " / "))。",
+            "- 兜底：`GEOIP,CN → DIRECT`，其余 `MATCH → PROXY`；DNS 为 fake-ip，国内 DNS \(RuleCatalog.domesticDNS.joined(separator: " / "))，备用 \(RuleCatalog.domesticFallbackDNS.joined(separator: " / "))。",
             "",
         ]
     }

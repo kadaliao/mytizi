@@ -27,6 +27,7 @@
 | 订阅格式 | **交给 mihomo 自己解析**（`file` provider） | Clash YAML、base64 链接列表、ss/vmess/vless/trojan/hysteria2… 全部支持，App 不实现任何解析；`CoreProbe` 起一个无监听端口的临时实例读出节点，和真正连接时用同一个解析器。 |
 | 订阅由谁下载 | **App 下载**，mihomo 只读本地文件 | 能给出"链接失效/拿到网页/服务器拒绝"这类人话错误；能离线用缓存；避免连接时"先有鸡还是先有蛋"。 |
 | DNS | `fake-ip` + TUN `dns-hijack` + **系统 DNS 指向 198.18.0.2** | 路由器 DNS 在同一网段（on-link），包不会进 TUN，必须改系统 DNS 才能保证域名规则生效。`.2` 是 mihomo fake-ip 池保留地址，不会被分配。 |
+| 国内 DNS | `nameserver` 只放 **119.29.29.29**，223.5.5.5 放在 `fallback`（`fallback-filter.geoip: false`） | 核心同时问 `nameserver` 里的每一个、谁先答用谁。实测有的网络里 223.5.5.5 答得更快，给的 CDN 节点却连不上，飞书、京东、苹果的直连全部超时。主 DNS 没有给出地址时才用备用；它完全不应答时，每个域名第一次要多等约 5 秒，可能要重试一次。 |
 | IPv6 | 核心 `ipv6:false`、DNS 不返回 AAAA、**helper 在系统层关闭**（带恢复） | TUN 只接管 IPv4，应用拿到 IPv6 地址会直接绕过规则（真实案例：twimg.com 解析到 IPv6 地址后绕过 TUN，连接被重置）。 |
 | 与 Tailscale 等 VPN 共存 | 核心出站网卡**固定在物理默认网卡**（`interface-name`，helper 随路由表更新）；`100.64.0.0/10` 在路由层排除；Tailscale 域名不用 fake-ip | mihomo 在 macOS 上只加 1/8…128/1 子网路由，不动默认路由；别的 VPN 一开 exit node 就会把自己的 utun 排到默认路由第一位，而 `auto-detect-interface` 取的正是它，代理流量会整个被接走。Tailscale 自己把 socket 绑在物理网卡上，拿到 fake-ip 会发到网关黑洞。 |
 | 没连接时的 Claude | helper 用系统防火墙 **pf** 拦掉不经 utun、发往 Anthropic 网段的连接；**默认开启**，开关在高级设置 | "核心一退出就还原网络"保证了不断网，代价是开机后还没连接、手动断开、核心崩溃的每一刻，Claude 客户端都带着登录态从本机 IP 直连。大陆 IP 直连到得了 Anthropic（实测 `api.anthropic.com` 回 403 `Request not allowed`），账号会因地区被封。规则阶梯管不到核心没在运行的时候，只有内核里的规则管得到。只拦 Anthropic 自己的网段，别的流量照旧直连，"不断网"的原则不变。 |

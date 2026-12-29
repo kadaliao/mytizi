@@ -173,6 +173,8 @@ func tun(o Options) y.Map {
 }
 
 func dns(o Options) y.Map {
+	// 这两项没有 fallback 可用，同时问两个：节点域名解析不出来，整个代理都连不上。
+	bootstrap := append(append([]string(nil), rules.DomesticDNS...), rules.DomesticFallbackDNS...)
 	pairs := y.Map{
 		{Key: "enable", Value: y.Bool(true)},
 		{Key: "ipv6", Value: y.Bool(false)},
@@ -180,9 +182,12 @@ func dns(o Options) y.Map {
 		{Key: "enhanced-mode", Value: y.String("fake-ip")},
 		{Key: "fake-ip-range", Value: y.String("198.18.0.1/16")},
 		{Key: "fake-ip-filter", Value: y.Strings(rules.FakeIPFilter)},
-		{Key: "default-nameserver", Value: y.Strings(rules.DomesticDNS)},
+		{Key: "default-nameserver", Value: y.Strings(bootstrap)},
 		{Key: "nameserver", Value: y.Strings(rules.DomesticDNS)},
-		{Key: "proxy-server-nameserver", Value: y.Strings(rules.DomesticDNS)},
+		{Key: "fallback", Value: y.Strings(rules.DomesticFallbackDNS)},
+		// geoip 默认开着：解析结果不是中国 IP 就改用 fallback 的，备用就成了境外域名的主 DNS。
+		{Key: "fallback-filter", Value: y.Map{{Key: "geoip", Value: y.Bool(false)}}},
+		{Key: "proxy-server-nameserver", Value: y.Strings(bootstrap)},
 	}
 	var policy y.Map
 	if local := usableLocalDNS(o.LocalDNS); len(local) > 0 {
