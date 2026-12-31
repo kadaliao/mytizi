@@ -111,6 +111,8 @@ var ProxyGroups = []Group{
 		"discordapp.com", "discord.gg", "netflix.com", "nflxvideo.net", "spotify.com",
 		"scdn.co",
 	}},
+	// 内置 GeoSite 的 geolocation-!cn 不含 gov.ua，只能落到 GEOIP 兜底：解析被污染成国内 IP 时会直连。
+	{"乌克兰政府", []string{"gov.ua"}},
 }
 
 // PrivateIPv4：本地 / 内网。

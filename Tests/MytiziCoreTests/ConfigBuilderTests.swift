@@ -136,6 +136,7 @@ final class ConfigBuilderTests: XCTestCase {
         XCTAssertLessThan(index("DOMAIN-SUFFIX,qpic.cn,DIRECT"), index("GEOSITE,cn,DIRECT"))
         XCTAssertLessThan(index("DOMAIN-SUFFIX,googlevideo.com,PROXY"), index("GEOSITE,cn,DIRECT"),
                           "海外固定域名要先于 GeoSite，防止数据库把它们误判成国内")
+        XCTAssertLessThan(index("DOMAIN-SUFFIX,gov.ua,PROXY"), index("GEOSITE,cn,DIRECT"), "gov.ua 不能落到 GEOIP 兜底")
         XCTAssertLessThan(index("GEOSITE,cn,DIRECT"), index("AND,((NETWORK,UDP),(DST-PORT,443)),REJECT"))
         XCTAssertLessThan(index("AND,((NETWORK,UDP),(DST-PORT,443)),REJECT"), index("GEOSITE,geolocation-!cn"))
         XCTAssertLessThan(index("AND,((NETWORK,UDP),(DST-PORT,8443)),REJECT"), index("GEOSITE,geolocation-!cn"))

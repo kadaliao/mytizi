@@ -83,6 +83,7 @@ func TestRuleLadderOrder(t *testing.T) {
 		"AND,((NETWORK,UDP),(DST-PORT,443/8443),(DOMAIN-SUFFIX,linkedin.com)),REJECT",
 		"DOMAIN-SUFFIX,youtube.com,PROXY",
 		"DOMAIN-SUFFIX,claude.ai,PROXY",
+		"DOMAIN-SUFFIX,gov.ua,PROXY",
 		"DOMAIN-SUFFIX,linkedin.com,LINKEDIN",
 		"AND,((NETWORK,UDP),(DOMAIN-SUFFIX,claude.ai)),REJECT",
 		"GEOSITE,cn,DIRECT",
